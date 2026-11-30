@@ -1,5 +1,6 @@
 #include "UI.h"
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <shobjidl.h>
 #include <wrl/client.h>
@@ -112,9 +113,10 @@ namespace
 		ShadingMode::FlatCompositeCurvature
 	};
 
-	bool GetViewportModeName(void*, int index, const char** name)
+	bool GetViewportModeName(void* data, int index, const char** name)
 	{
-		const int modeIndex = static_cast<int>(VIEWPORT_MODES[index]);
+		const ShadingMode* modes = static_cast<const ShadingMode*>(data);
+		const int modeIndex = static_cast<int>(modes[index]);
 		*name = SHADING_MODE_NAMES[modeIndex];
 		return true;
 	}
@@ -128,6 +130,25 @@ bool UI::Frame()
 	ImGui::NewFrame();
 
 	static uint64_t selected_key = 0;
+	static std::array<bool, std::size(VIEWPORT_MODES)> viewModeVisible = []
+		{
+			std::array<bool, std::size(VIEWPORT_MODES)> visible;
+			visible.fill(true);
+			for (int i = 0; i < static_cast<int>(std::size(VIEWPORT_MODES)); i++)
+			{
+				ShadingMode mode = VIEWPORT_MODES[i];
+				if (mode == ShadingMode::Reliability ||
+					mode == ShadingMode::LitMask ||
+					mode == ShadingMode::CrossHatchMasked ||
+					mode == ShadingMode::CrossHatch2Masked ||
+					mode == ShadingMode::CurvatureHatchMasked ||
+					mode == ShadingMode::CrossHatchOutlined ||
+					mode == ShadingMode::CrossHatch2Outlined ||
+					mode == ShadingMode::CurvatureHatchOutlined)
+					visible[i] = false;
+			}
+			return visible;
+		}();
 
 	// Top menu bar
 	float menuBarHeight = 0.0f;
@@ -173,6 +194,23 @@ bool UI::Frame()
 
 				if (ImGui::MenuItem("2x2 Grid", nullptr, layoutMode == LayoutMode::Grid2x2))
 					m_viewport->SetLayoutMode(LayoutMode::Grid2x2);
+
+				ImGui::EndMenu();
+			}
+
+			if (ImGui::BeginMenu("Shading Modes"))
+			{
+				int visibleCount = static_cast<int>(std::count(viewModeVisible.begin(), viewModeVisible.end(), true));
+				for (int i = 0; i < static_cast<int>(std::size(VIEWPORT_MODES)); i++)
+				{
+					const int modeIndex = static_cast<int>(VIEWPORT_MODES[i]);
+					bool enabled = viewModeVisible[i] || visibleCount > 1;
+					if (ImGui::MenuItem(SHADING_MODE_NAMES[modeIndex], nullptr, viewModeVisible[i], enabled))
+					{
+						viewModeVisible[i] = !viewModeVisible[i];
+						visibleCount += viewModeVisible[i] ? 1 : -1;
+					}
+				}
 
 				ImGui::EndMenu();
 			}
@@ -298,31 +336,39 @@ bool UI::Frame()
 
 		ImGui::Begin("Inspector", nullptr, panelFlags);
 
+		std::array<ShadingMode, std::size(VIEWPORT_MODES)> visibleModes;
+		int visibleModeCount = 0;
+		for (int i = 0; i < static_cast<int>(std::size(VIEWPORT_MODES)); i++)
+		{
+			if (viewModeVisible[i])
+				visibleModes[visibleModeCount++] = VIEWPORT_MODES[i];
+		}
+
 		static const char* cellLabels[4] = { "Top Left", "Top Right", "Bottom Left", "Bottom Right" };
 		const int viewCount = m_viewport->GetViewCount();
 		for (int cell = 0; cell < viewCount; cell++)
 		{
 			ShadingMode mode = m_viewport->GetShadingMode(cell);
 			int currentIndex = 0;
-			bool visibleMode = false;
-			for (int i = 0; i < static_cast<int>(std::size(VIEWPORT_MODES)); i++)
+			bool currentModeVisible = false;
+			for (int i = 0; i < visibleModeCount; i++)
 			{
-				if (VIEWPORT_MODES[i] == mode)
+				if (visibleModes[i] == mode)
 				{
 					currentIndex = i;
-					visibleMode = true;
+					currentModeVisible = true;
 					break;
 				}
 			}
-			if (!visibleMode)
-				m_viewport->SetShadingMode(cell, ShadingMode::Matcap);
+			if (!currentModeVisible)
+				m_viewport->SetShadingMode(cell, visibleModes[0]);
 
 			// single view has no position, use a plain label
 			const char* label = (viewCount == 1) ? "Shading Mode" : cellLabels[cell];
 
 			ImGui::PushID(cell);
-			if (ImGui::Combo(label, &currentIndex, GetViewportModeName, nullptr, static_cast<int>(std::size(VIEWPORT_MODES))))
-				m_viewport->SetShadingMode(cell, VIEWPORT_MODES[currentIndex]);
+			if (ImGui::Combo(label, &currentIndex, GetViewportModeName, visibleModes.data(), visibleModeCount))
+				m_viewport->SetShadingMode(cell, visibleModes[currentIndex]);
 			ImGui::PopID();
 		}
 
