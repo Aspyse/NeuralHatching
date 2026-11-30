@@ -1,9 +1,11 @@
 #pragma once
 
 #include <d3d11.h>
+#include <cstdint>
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 #include <wrl/client.h>
+#include <unordered_map>
 #include "Node.h"
 #include "GeometryNode.h"
 #include "InferenceNode.h"
@@ -101,7 +103,6 @@ public:
 	void Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, int textureWidth, int textureHeight);
 
 	void Update(ID3D11DeviceContext* deviceContext, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix, glm::vec3 lightDirection, float nearPlane, float farPlane);
-	//void Render(ID3D11DeviceContext* deviceContext, Scene* scene, int shadingMode, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix);
 	void RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* scene, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix);
 	void CompositeView(ID3D11DeviceContext* deviceContext, int shadingMode, D3D11_VIEWPORT viewportRect, bool drawGrid = true);
 	void SetShadowMappingEnabled(bool enabled) { m_shadowMappingEnabled = enabled; }
@@ -109,7 +110,6 @@ public:
 	void CaptureDatapoint(ID3D11DeviceContext* deviceContext, std::wstring prefix = L"");
 
 private:
-	// SRV RTV helper
 	bool CreateRenderTarget(ID3D11Device* device, ID3D11RenderTargetView** rtv, ID3D11ShaderResourceView** srv, int textureWidth, int textureHeight);
 
 	bool InitializeDepthTarget(ID3D11Device* device, int textureWidth, int textureHeight);
@@ -127,8 +127,9 @@ private:
 	void RenderCurvaturePass(ID3D11DeviceContext* deviceContext);
 	void RenderEdgePass(ID3D11DeviceContext* deviceContext);
 
-	void RenderHatchingPass(ID3D11DeviceContext* deviceContext);
+	void RenderHatchingPass(ID3D11DeviceContext* deviceContext, bool directionFieldChanged);
 	void RenderHatchLines(ID3D11DeviceContext* deviceContext, HatchTraceNode* tracer, ID3D11ShaderResourceView* fieldSRV, ID3D11RenderTargetView* targetRTV, glm::vec3 inkColor);
+	bool UpdateHatchCache(Scene* scene, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix);
 
 	void RenderShadowPass(ID3D11DeviceContext* deviceContext, Scene* scene);
 	void RenderLitMaskPass(ID3D11DeviceContext* deviceContext);
@@ -155,22 +156,18 @@ private:
 	ComPtr<ID3D11ShaderResourceView> m_normalSRV, m_hatchSRV,m_hatch2SRV, m_depthSRV, m_matcapSRV, m_depthPassthruSRV, m_reliabilitySRV, m_albedoSRV, m_roughnessSRV, m_curvatureSRV, m_edgeSRV, m_flatCompositeSRV, m_flatComposite2SRV, m_flatCompositeCurvatureSRV;
 	ComPtr<ID3D11DepthStencilView> m_depthSV;
 
-	// Traced + drawn hatch lines, one output per direction field.
 	ComPtr<ID3D11RenderTargetView> m_hatchLinesRTV, m_hatch2LinesRTV, m_curvatureLinesRTV;
 	ComPtr<ID3D11ShaderResourceView> m_hatchLinesSRV, m_hatch2LinesSRV, m_curvatureLinesSRV;
 
-	// NdotL * shadow visibility, and each hatch layer masked by it
 	ComPtr<ID3D11RenderTargetView> m_litMaskRTV, m_hatchMaskedRTV, m_hatch2MaskedRTV, m_curvatureMaskedRTV;
 	ComPtr<ID3D11ShaderResourceView> m_litMaskSRV, m_hatchMaskedSRV, m_hatch2MaskedSRV, m_curvatureMaskedSRV;
 
 	ComPtr<ID3D11RenderTargetView> m_hatchOutlinedRTV, m_hatch2OutlinedRTV, m_curvatureOutlinedRTV;
 	ComPtr<ID3D11ShaderResourceView> m_hatchOutlinedSRV, m_hatch2OutlinedSRV, m_curvatureOutlinedSRV;
 
-	// false-color lit/shadowed/out-of-bounds view, debug only
 	ComPtr<ID3D11RenderTargetView> m_shadowDebugRTV;
 	ComPtr<ID3D11ShaderResourceView> m_shadowDebugSRV;
 
-	// shadow map (light-space depth)
 	ComPtr<ID3D11DepthStencilView> m_shadowDepthDSV;
 	ComPtr<ID3D11ShaderResourceView> m_shadowDepthSRV;
 	ComPtr<ID3D11SamplerState> m_shadowSampler;
@@ -181,4 +178,9 @@ private:
 	std::unique_ptr<Node> m_matcapNode, m_flatCompositeNode, m_outNode, m_depthPassthruNode, m_gridNode, m_curvaturePostNode, m_edgeNode, m_hatchLineNode, m_litMaskNode, m_hatchMaskNode, m_hatchOutlineNode, m_shadowDebugNode;
 	std::unique_ptr<InferenceNode> m_inferenceNode;
 	std::unique_ptr<HatchTraceNode> m_hatchTraceNode, m_hatch2TraceNode, m_curvatureTraceNode;
+
+	bool m_hatchCacheValid = false;
+	glm::mat4x4 m_cachedHatchViewMatrix;
+	glm::mat4x4 m_cachedHatchProjectionMatrix;
+	std::unordered_map<uint64_t, glm::mat4x4> m_cachedHatchModelMatrices;
 };

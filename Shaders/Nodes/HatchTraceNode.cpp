@@ -20,8 +20,6 @@ bool HatchTraceNode::Initialize(ID3D11Device* device, const wchar_t* csFilename,
 
 void HatchTraceNode::Trace(ID3D11DeviceContext* deviceContext, ID3D11ShaderResourceView* directionFieldSRV)
 {
-	// Occupancy has to start empty every frame, otherwise every seed would
-	// find its cell already claimed by last frame's lines.
 	UINT clearValue[4] = { 0, 0, 0, 0 };
 	deviceContext->ClearUnorderedAccessViewUint(m_occupancyUAV.Get(), clearValue);
 
@@ -39,8 +37,6 @@ void HatchTraceNode::Trace(ID3D11DeviceContext* deviceContext, ID3D11ShaderResou
 
 	deviceContext->Dispatch((m_totalSeeds + 63) / 64, 1, 1);
 
-	// Unbind so the field SRV isn't left bound to the CS stage if it's
-	// needed elsewhere (e.g. as a render target again) next frame.
 	ID3D11UnorderedAccessView* nullUAVs[] = { nullptr, nullptr };
 	deviceContext->CSSetUnorderedAccessViews(0, 2, nullUAVs, nullptr);
 	ID3D11ShaderResourceView* nullSRVs[] = { nullptr, nullptr };
@@ -77,7 +73,6 @@ bool HatchTraceNode::InitializeComputeShader(ID3D11Device* device, const wchar_t
 	if (error != 0)
 		return false;
 
-	// Compile trace compute shader code
 	HRESULT result = D3DCompileFromFile(csFileCopy, nullptr, nullptr, csEntrypoint, "cs_5_0", D3D10_SHADER_ENABLE_STRICTNESS, 0, &computeShaderBuffer, &errorMessage);
 	if (FAILED(result))
 	{
@@ -86,7 +81,6 @@ bool HatchTraceNode::InitializeComputeShader(ID3D11Device* device, const wchar_t
 		return false;
 	}
 
-	// Create compute shader from buffer
 	result = device->CreateComputeShader(computeShaderBuffer->GetBufferPointer(), computeShaderBuffer->GetBufferSize(), nullptr, &m_traceShader);
 	if (FAILED(result))
 		return false;
@@ -133,8 +127,6 @@ bool HatchTraceNode::InitializeSeedBuffer(ID3D11Device* device, float seedSpacin
 
 bool HatchTraceNode::InitializeOutputBuffers(ID3D11Device* device, int occGridWidth, int occGridHeight)
 {
-	// Line vertex buffer: MaxSteps vertices per seed, written by the trace
-	// shader and read back by hatch_lines.hlsl's vertex shader.
 	D3D11_BUFFER_DESC vbd;
 	ZeroMemory(&vbd, sizeof(vbd));
 	vbd.Usage = D3D11_USAGE_DEFAULT;
@@ -167,8 +159,6 @@ bool HatchTraceNode::InitializeOutputBuffers(ID3D11Device* device, int occGridWi
 	if (FAILED(result))
 		return false;
 
-	// Occupancy grid: one uint per cell, used by the trace shader to space
-	// streamlines apart so they don't all pile on top of each other.
 	D3D11_TEXTURE2D_DESC td;
 	ZeroMemory(&td, sizeof(td));
 	td.Width = occGridWidth;

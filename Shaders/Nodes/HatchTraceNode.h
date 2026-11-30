@@ -17,7 +17,6 @@ private:
 		float padding;
 	};
 
-	// Mirrors the TraceParams cbuffer in hatch.hlsl exactly (48 bytes, 3 rows).
 	struct TraceParamsBuffer
 	{
 		int maxSteps;
@@ -39,7 +38,6 @@ public:
 
 	bool Initialize(ID3D11Device* device, const wchar_t* csFilename, LPCSTR csEntrypoint, float seedSpacing, float jitterAmount, int maxSteps, float stepSize, int occGridWidth, int occGridHeight, unsigned int rngSeed);
 
-	// Dispatches the trace against the given direction field (t0 in hatch.hlsl).
 	void Trace(ID3D11DeviceContext* deviceContext, ID3D11ShaderResourceView* directionFieldSRV);
 
 	ID3D11ShaderResourceView* GetLineVertexSRV() const { return m_lineVertexSRV.Get(); }
@@ -53,7 +51,6 @@ private:
 	bool InitializeTraceParamsBuffer(ID3D11Device* device, int maxSteps, float stepSize, int occGridWidth, int occGridHeight);
 	bool InitializeSampler(ID3D11Device* device);
 
-	// Builds a jittered grid of seed points over [0,1]^2 UV space.
 	std::vector<glm::vec2> GenerateJitteredGrid(float spacing, float jitterAmount, unsigned int rngSeed);
 
 	void OutputShaderErrorMessage(ID3D10Blob* errorMessage, const wchar_t* shaderFilename);

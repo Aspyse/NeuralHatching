@@ -1,5 +1,6 @@
 #include "Pipeline.h"
 #include <glm/gtc/matrix_transform.hpp>
+#include <cstring>
 
 void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, int textureWidth, int textureHeight)
 {
@@ -27,10 +28,8 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 	result = CreateRenderTarget(device, m_hatch2LinesRTV.GetAddressOf(), m_hatch2LinesSRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_curvatureLinesRTV.GetAddressOf(), m_curvatureLinesSRV.GetAddressOf(), textureWidth, textureHeight);
 
-	// NdotL * shadow visibility, shared by the 3 masked hatch outputs below
 	result = CreateRenderTarget(device, m_litMaskRTV.GetAddressOf(), m_litMaskSRV.GetAddressOf(), textureWidth, textureHeight);
 
-	// each traced hatch layer x m_litMaskSRV
 	result = CreateRenderTarget(device, m_hatchMaskedRTV.GetAddressOf(), m_hatchMaskedSRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_hatch2MaskedRTV.GetAddressOf(), m_hatch2MaskedSRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_curvatureMaskedRTV.GetAddressOf(), m_curvatureMaskedSRV.GetAddressOf(), textureWidth, textureHeight);
@@ -38,7 +37,6 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 	result = CreateRenderTarget(device, m_hatch2OutlinedRTV.GetAddressOf(), m_hatch2OutlinedSRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_curvatureOutlinedRTV.GetAddressOf(), m_curvatureOutlinedSRV.GetAddressOf(), textureWidth, textureHeight);
 
-	// debug only, not part of the normal shading chain
 	result = CreateRenderTarget(device, m_shadowDebugRTV.GetAddressOf(), m_shadowDebugSRV.GetAddressOf(), textureWidth, textureHeight);
 
 	m_geometryNode = std::make_unique<GeometryNode>();
@@ -68,30 +66,24 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 	m_inferenceNode = std::make_unique<InferenceNode>();
 	m_inferenceNode->Initialize(device, L"Weights/neural_hatch_v3_fp16.onnx", textureWidth, textureHeight);
 
-	// vertex-pulls whichever field is bound and draws them
 	m_hatchLineNode = std::make_unique<Node>();
 	m_hatchLineNode->Initialize(device, L"Shaders/hatch_lines.hlsl", L"Shaders/hatch_lines.hlsl", "HatchLineVertexShader", "HatchLinePixelShader");
 
-	// depth-only pass from the light's POV, reuses GeometryNode's input layout
 	m_shadowDepthNode = std::make_unique<GeometryNode>();
 	m_shadowDepthNode->Initialize(device, L"Shaders/shadow_depth.hlsl", L"Shaders/shadow_depth.hlsl", "ShadowVertexShader", "ShadowPixelShader");
 
-	// NdotL * shadow visibility, shared across all three hatch layers
 	m_litMaskNode = std::make_unique<Node>();
 	m_litMaskNode->Initialize(device, L"Shaders/fullscreen.hlsl", L"Shaders/lit_mask.hlsl", "BaseVertexShader", "LitMaskPixelShader");
 
-	// masks one hatch layer's traced-line texture with m_litMaskSRV; run 3x
 	m_hatchMaskNode = std::make_unique<Node>();
 	m_hatchMaskNode->Initialize(device, L"Shaders/fullscreen.hlsl", L"Shaders/hatch_mask.hlsl", "BaseVertexShader", "HatchMaskPixelShader");
 
 	m_hatchOutlineNode = std::make_unique<Node>();
 	m_hatchOutlineNode->Initialize(device, L"Shaders/fullscreen.hlsl", L"Shaders/hatch_outline_composite.hlsl", "BaseVertexShader", "OutlineCompositePixelShader");
 
-	// false-color lit/shadowed/out-of-bounds view, shares LitMaskBuffer with m_litMaskNode
 	m_shadowDebugNode = std::make_unique<Node>();
 	m_shadowDebugNode->Initialize(device, L"Shaders/fullscreen.hlsl", L"Shaders/shadow_debug.hlsl", "BaseVertexShader", "ShadowDebugPixelShader");
 
-	// one tracer per direction field
 	m_hatchTraceNode = std::make_unique<HatchTraceNode>();
 	m_hatchTraceNode->Initialize(device, L"Shaders/hatch.hlsl", "CSMain", 0.01f, 0.008f, 48, 0.0035f, 256, 256, 1u);
 
@@ -114,8 +106,6 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 	m_shadowDepthNode->AddVSConstantBuffer<ShadowMatrixBuffer>(device);
 	m_litMaskNode->AddPSConstantBuffer<LitMaskBuffer>(device);
 	m_shadowDebugNode->AddPSConstantBuffer<LitMaskBuffer>(device);
-	// m_hatchMaskNode takes no constant buffer -- both its inputs are textures
-
 	InitializeDepthTarget(device, textureWidth, textureHeight);
 	InitializeShadowMap(device, m_shadowMapSize);
 	InitializeSamplers(device);
@@ -123,10 +113,8 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 	InitializeBlendState(device);
 }
 
-// sidenote: probably the most elegant method i've tried so far
 void Pipeline::Update(ID3D11DeviceContext* deviceContext, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix, glm::vec3 lightDirection, float nearPlane, float farPlane)
 {
-	//TODO: make not constant
 	DepthBuffer depthBuffer;
 	depthBuffer.nearPlane = nearPlane;
 	depthBuffer.farPlane = farPlane;
@@ -164,9 +152,6 @@ void Pipeline::Update(ID3D11DeviceContext* deviceContext, glm::mat4x4 viewMatrix
 	edgeBuffer.pad = glm::vec2(0.0f);
 	m_edgeNode->UpdatePSConstantBuffer<EdgeBuffer>(deviceContext, edgeBuffer, 0);
 
-	// Directional light: orthographic frustum around the scene.
-	// Model::Autonormalize() fits every model to a unit sphere at the origin (see Model.cpp),
-	// so a radius-1 sphere at the origin bounds the scene exactly -- no more guessing.
 	const float sceneRadius = 1.0f;
 	glm::vec3 lightDirWS = glm::normalize(lightDirection);
 	glm::vec3 sceneCenter = glm::vec3(0.0f);
@@ -174,8 +159,6 @@ void Pipeline::Update(ID3D11DeviceContext* deviceContext, glm::mat4x4 viewMatrix
 	glm::vec3 lightEye = sceneCenter - lightDirWS * (sceneRadius * 2.0f);
 
 	m_lightViewMatrix = glm::lookAt(lightEye, sceneCenter, up);
-	// eye sits at 2*radius from center, so the sphere spans [radius, 3*radius] along the view axis --
-	// near/far follow that exactly instead of the old fixed 0.1f, tightening depth precision.
 	m_lightProjectionMatrix = glm::orthoZO(
 		-sceneRadius, sceneRadius,
 		-sceneRadius, sceneRadius,
@@ -197,8 +180,7 @@ void Pipeline::Update(ID3D11DeviceContext* deviceContext, glm::mat4x4 viewMatrix
 void Pipeline::SceneUpdate(ID3D11DeviceContext* deviceContext, glm::mat4x4 worldMatrix, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix)
 {
 	MatrixBuffer matrixBuffer;
-	//matrixBuffer.worldMatrix = glm::transpose(glm::mat4x4(1.0f));
-	matrixBuffer.worldMatrix = glm::transpose(worldMatrix); // TODO: replace identity matrix
+	matrixBuffer.worldMatrix = glm::transpose(worldMatrix);
 	matrixBuffer.viewMatrix = glm::transpose(viewMatrix);
 	matrixBuffer.projectionMatrix = glm::transpose(projectionMatrix);
 
@@ -206,12 +188,51 @@ void Pipeline::SceneUpdate(ID3D11DeviceContext* deviceContext, glm::mat4x4 world
 	m_geometryNode->UpdatePSConstantBuffer<MatrixBuffer>(deviceContext, matrixBuffer, 0);
 }
 
+bool Pipeline::UpdateHatchCache(Scene* scene, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix)
+{
+	bool changed = !m_hatchCacheValid ||
+		std::memcmp(&viewMatrix, &m_cachedHatchViewMatrix, sizeof(viewMatrix)) != 0 ||
+		std::memcmp(&projectionMatrix, &m_cachedHatchProjectionMatrix, sizeof(projectionMatrix)) != 0;
+
+	const auto& models = scene->GetModels();
+	if (!changed && models.size() != m_cachedHatchModelMatrices.size())
+		changed = true;
+
+	if (!changed)
+	{
+		for (const auto& [id, model] : models)
+		{
+			auto cached = m_cachedHatchModelMatrices.find(id);
+			glm::mat4x4 worldMatrix = model->GetWorldMatrix();
+			if (cached == m_cachedHatchModelMatrices.end() ||
+				std::memcmp(&worldMatrix, &cached->second, sizeof(worldMatrix)) != 0)
+			{
+				changed = true;
+				break;
+			}
+		}
+	}
+
+	if (!changed)
+		return false;
+
+	m_cachedHatchViewMatrix = viewMatrix;
+	m_cachedHatchProjectionMatrix = projectionMatrix;
+	m_cachedHatchModelMatrices.clear();
+	for (const auto& [id, model] : models)
+		m_cachedHatchModelMatrices[id] = model->GetWorldMatrix();
+	m_hatchCacheValid = true;
+
+	return true;
+}
+
 void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* scene, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix)
 {
+	bool directionFieldChanged = UpdateHatchCache(scene, viewMatrix, projectionMatrix);
+
 	if (m_shadowMappingEnabled)
 		RenderShadowPass(deviceContext, scene);
 
-	// runs once per frame regardless of how many views composite from it
 	D3D11_VIEWPORT fullViewport = {};
 	fullViewport.TopLeftX = 0.0f;
 	fullViewport.TopLeftY = 0.0f;
@@ -234,7 +255,6 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 
 	ID3D11ShaderResourceView* nullSRV[] = { nullptr, nullptr, nullptr, nullptr };
 	deviceContext->PSSetShaderResources(0, 4, nullSRV);
-	// Bind g-buffer RTV and depth
 	ID3D11RenderTargetView* gbufferRTVPtr[] = {
 		m_normalRTV.Get(),
 		m_hatchRTV.Get(),
@@ -245,11 +265,6 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 	};
 	deviceContext->OMSetRenderTargets(6, gbufferRTVPtr, m_depthSV.Get());
 	deviceContext->PSSetSamplers(0, 1, m_materialSampler.GetAddressOf());
-	// Set geometry shader
-	//m_geometryNode->Render(deviceContext);
-
-
-	// Draw model indices
 	for (auto& [id, model] : scene->GetModels()) {
 		SceneUpdate(deviceContext, model->GetWorldMatrix(), viewMatrix, projectionMatrix);
 		model->Render(deviceContext);
@@ -278,26 +293,20 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 
 	Unbind(deviceContext);
 
-	// Bind depth passthrough
 	deviceContext->PSSetSamplers(0, 1, m_sampler.GetAddressOf());
 	ID3D11RenderTargetView* depthPassthruRTVPtr = m_depthPassthruRTV.Get();
 	deviceContext->OMSetRenderTargets(1, &depthPassthruRTVPtr, nullptr);
-	// Bind depth SRV
 	ID3D11ShaderResourceView* depthSRVPtr = m_depthSRV.Get();
 	deviceContext->PSSetShaderResources(0, 1, &depthSRVPtr);
-	// Set depth passthru shader
 	m_depthPassthruNode->Render(deviceContext);
-	// Draw fullscreen tri
 	deviceContext->Draw(3, 0);
 
 	Unbind(deviceContext);
 
 	RenderEdgePass(deviceContext);
 
-	// Bind matcap RTV
 	ID3D11RenderTargetView* matcapRTVPtr = m_matcapRTV.Get();
 	deviceContext->OMSetRenderTargets(1, &matcapRTVPtr, nullptr);
-	// Bind g-buffer SRVs
 	ID3D11ShaderResourceView* gbufferSRVPtr[] = {
 		m_normalSRV.Get(),
 		m_depthSRV.Get(),
@@ -305,21 +314,16 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 		m_roughnessSRV.Get()
 	};
 	deviceContext->PSSetShaderResources(0, 4, gbufferSRVPtr);
-	// Set matcap shader
 	m_matcapNode->Render(deviceContext);
-	// Draw fullscreen tri
 	deviceContext->Draw(3, 0);
 
 	Unbind(deviceContext);
 
 	RenderCurvaturePass(deviceContext);
-	RenderHatchingPass(deviceContext);
+	RenderHatchingPass(deviceContext, directionFieldChanged);
 
-	// needs normal+depth from above and the shadow map from RenderShadowPass
 	RenderLitMaskPass(deviceContext);
-	// same inputs as above, just a debug view -- cheap enough to always run
 	RenderShadowDebugPass(deviceContext);
-	// needs the traced hatch textures + the mask from RenderLitMaskPass
 	RenderHatchMaskPass(deviceContext);
 	RenderHatchOutlinePass(deviceContext);
 	RenderFlatCompositePass(deviceContext, m_hatchMaskedSRV.Get(), m_flatCompositeRTV.Get());
@@ -329,19 +333,13 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 
 void Pipeline::RenderCurvaturePass(ID3D11DeviceContext* deviceContext)
 {
-	// Run the neural prediction for this frame's normal+depth, writing the raw
-	// (unnormalized) result + mask into m_inferenceNode's output texture
 	m_inferenceNode->Evaluate(deviceContext, m_normalSRV.Get(), m_depthPassthruSRV.Get());
 
-	// Bind curvature RTV
 	ID3D11RenderTargetView* curvatureRTVPtr = m_curvatureRTV.Get();
 	deviceContext->OMSetRenderTargets(1, &curvatureRTVPtr, nullptr);
-	// Bind the raw prediction as input
 	ID3D11ShaderResourceView* rawPredictionSRVPtr = m_inferenceNode->GetOutputSRV();
 	deviceContext->PSSetShaderResources(0, 1, &rawPredictionSRVPtr);
-	// Set curvature postprocess shader (normalize/remap/mask, see curvature_post.hlsl)
 	m_curvaturePostNode->Render(deviceContext);
-	// Draw fullscreen tri
 	deviceContext->Draw(3, 0);
 
 	Unbind(deviceContext);
@@ -364,9 +362,11 @@ void Pipeline::RenderEdgePass(ID3D11DeviceContext* deviceContext)
 	Unbind(deviceContext);
 }
 
-void Pipeline::RenderHatchingPass(ID3D11DeviceContext* deviceContext)
+void Pipeline::RenderHatchingPass(ID3D11DeviceContext* deviceContext, bool directionFieldChanged)
 {
-	// Each field gets its own trace + draw, sharing only the line shader.
+	if (!directionFieldChanged)
+		return;
+
 	glm::vec3 inkColor = glm::vec3(0.0f, 0.0f, 0.0f);
 	RenderHatchLines(deviceContext, m_hatchTraceNode.get(), m_hatchSRV.Get(), m_hatchLinesRTV.Get(), inkColor);
 	RenderHatchLines(deviceContext, m_hatch2TraceNode.get(), m_hatch2SRV.Get(), m_hatch2LinesRTV.Get(), inkColor);
@@ -375,12 +375,10 @@ void Pipeline::RenderHatchingPass(ID3D11DeviceContext* deviceContext)
 
 void Pipeline::RenderHatchLines(ID3D11DeviceContext* deviceContext, HatchTraceNode* tracer, ID3D11ShaderResourceView* fieldSRV, ID3D11RenderTargetView* targetRTV, glm::vec3 inkColor)
 {
-	// Trace this field's streamlines (writes into the tracer's own line
-	// vertex buffer + occupancy grid, clearing them first).
 	tracer->Trace(deviceContext, fieldSRV);
 
 	const float whiteClear[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-	deviceContext->ClearRenderTargetView(targetRTV, whiteClear); // was CLEAR_COLOR
+	deviceContext->ClearRenderTargetView(targetRTV, whiteClear);
 
 	D3D11_VIEWPORT fullViewport = {};
 	fullViewport.TopLeftX = 0.0f;
@@ -401,7 +399,6 @@ void Pipeline::RenderHatchLines(ID3D11DeviceContext* deviceContext, HatchTraceNo
 	m_hatchLineNode->UpdateVSConstantBuffer<HatchLineBuffer>(deviceContext, lineBuffer, 0);
 	m_hatchLineNode->UpdatePSConstantBuffer<HatchLineBuffer>(deviceContext, lineBuffer, 0);
 
-	// Bind output RTV and this field's traced-line buffer for vertex-pulling
 	ID3D11RenderTargetView* rtvPtr = targetRTV;
 	deviceContext->OMSetRenderTargets(1, &rtvPtr, nullptr);
 	ID3D11ShaderResourceView* lineVerticesSRV = tracer->GetLineVertexSRV();
@@ -410,12 +407,6 @@ void Pipeline::RenderHatchLines(ID3D11DeviceContext* deviceContext, HatchTraceNo
 	float blendFactor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	deviceContext->OMSetBlendState(m_alphaBlendState.Get(), blendFactor, 0xffffffff);
 
-	// FIX: hatch_lines.hlsl generates each quad's two triangles with a fixed
-	// winding order regardless of segment direction (see HatchLineVertexShader),
-	// so with the global CULL_BACK state from Viewport::InitializeRasterizer(),
-	// every hatch quad was being culled -- there's no live vs. dead distinction
-	// at the rasterizer, they're ALL back-facing. There's no meaningful "back
-	// face" for a 2D screen-space line quad, so just disable culling for this draw.
 	static ComPtr<ID3D11RasterizerState> s_noCullState;
 	if (!s_noCullState)
 	{
@@ -456,7 +447,6 @@ void Pipeline::RenderShadowPass(ID3D11DeviceContext* deviceContext, Scene* scene
 	deviceContext->RSSetViewports(1, &shadowViewport);
 
 	deviceContext->ClearDepthStencilView(m_shadowDepthDSV.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
-	// no RTV bound, ShadowPixelShader writes nothing
 	deviceContext->OMSetRenderTargets(0, nullptr, m_shadowDepthDSV.Get());
 
 	for (auto& [id, model] : scene->GetModels())
@@ -481,11 +471,9 @@ void Pipeline::RenderLitMaskPass(ID3D11DeviceContext* deviceContext)
 	ID3D11RenderTargetView* litMaskRTVPtr = m_litMaskRTV.Get();
 	deviceContext->OMSetRenderTargets(1, &litMaskRTVPtr, nullptr);
 
-	// t0 normal, t1 depth, t2 shadow map
 	ID3D11ShaderResourceView* srvs[] = { m_normalSRV.Get(), m_depthSRV.Get(), m_shadowDepthSRV.Get() };
 	deviceContext->PSSetShaderResources(0, 3, srvs);
 
-	// s0 assumed already bound globally like the other postprocess passes
 	deviceContext->PSSetSamplers(1, 1, m_shadowSampler.GetAddressOf());
 
 	m_litMaskNode->Render(deviceContext);
@@ -502,7 +490,6 @@ void Pipeline::RenderShadowDebugPass(ID3D11DeviceContext* deviceContext)
 	ID3D11RenderTargetView* debugRTVPtr = m_shadowDebugRTV.Get();
 	deviceContext->OMSetRenderTargets(1, &debugRTVPtr, nullptr);
 
-	// t0 normal, t1 depth, t2 shadow map -- same as RenderLitMaskPass
 	ID3D11ShaderResourceView* srvs[] = { m_normalSRV.Get(), m_depthSRV.Get(), m_shadowDepthSRV.Get() };
 	deviceContext->PSSetShaderResources(0, 3, srvs);
 
@@ -588,7 +575,6 @@ void Pipeline::RenderHatchOutline(ID3D11DeviceContext* deviceContext, ID3D11Shad
 
 void Pipeline::CompositeView(ID3D11DeviceContext* deviceContext, int shadingMode, D3D11_VIEWPORT viewportRect, bool drawGrid)
 {
-	// composites one channel into one rect, call once per view
 	ID3D11RenderTargetView* outRTVPtr = m_outRTV.Get();
 	deviceContext->OMSetRenderTargets(1, &outRTVPtr, nullptr);
 	deviceContext->RSSetViewports(1, &viewportRect);
@@ -607,7 +593,6 @@ void Pipeline::CompositeView(ID3D11DeviceContext* deviceContext, int shadingMode
 
 void Pipeline::RenderGrid(ID3D11DeviceContext* deviceContext, D3D11_VIEWPORT viewportRect)
 {
-	// overlays the ground grid on top of the just-composited view, alpha blended and depth-occluded by the model
 	ID3D11RenderTargetView* outRTVPtr = m_outRTV.Get();
 	deviceContext->OMSetRenderTargets(1, &outRTVPtr, nullptr);
 	deviceContext->RSSetViewports(1, &viewportRect);
@@ -700,7 +685,6 @@ void Pipeline::CaptureDatapoint(ID3D11DeviceContext* deviceContext, std::wstring
 	ID3D11ShaderResourceView* srv = m_normalSRV.Get();
 	ComPtr<ID3D11Resource> res;
 	srv->GetResource(&res);
-	//if (!res) return false;
 	HRESULT hr = DirectX::SaveWICTextureToFile(
 		deviceContext,
 		res.Get(),
@@ -708,7 +692,6 @@ void Pipeline::CaptureDatapoint(ID3D11DeviceContext* deviceContext, std::wstring
 		(dir / (std::to_wstring(max + 1) + L"_normal.png")).c_str()
 	);
 
-	// OPTIONAL
 	srv = m_matcapSRV.Get();
 	srv->GetResource(&res);
 	hr = DirectX::SaveWICTextureToFile(
@@ -782,12 +765,10 @@ bool Pipeline::CreateRenderTarget(ID3D11Device* device, ID3D11RenderTargetView**
 	if (FAILED(result))
 		return false;
 
-	// RTV
 	result = device->CreateRenderTargetView(texture.Get(), nullptr, rtv);
 	if (FAILED(result))
 		return false;
 
-	// SRV
 	result = device->CreateShaderResourceView(texture.Get(), nullptr, srv);
 	if (FAILED(result))
 		return false;
@@ -817,14 +798,13 @@ bool Pipeline::InitializeBlendState(ID3D11Device* device)
 
 bool Pipeline::InitializeDepthTarget(ID3D11Device* device, int textureWidth, int textureHeight)
 {
-	// Create depth stencil texture
 	D3D11_TEXTURE2D_DESC depthDesc;
 	ZeroMemory(&depthDesc, sizeof(depthDesc));
 	depthDesc.Width = textureWidth;
 	depthDesc.Height = textureHeight;
 	depthDesc.MipLevels = 1;
 	depthDesc.ArraySize = 1;
-	depthDesc.Format = DXGI_FORMAT_R24G8_TYPELESS; // Allows both depth-stencil and shader resource views
+	depthDesc.Format = DXGI_FORMAT_R24G8_TYPELESS;
 	depthDesc.SampleDesc.Count = 1;
 	depthDesc.SampleDesc.Quality = 0;
 	depthDesc.Usage = D3D11_USAGE_DEFAULT;
@@ -837,7 +817,6 @@ bool Pipeline::InitializeDepthTarget(ID3D11Device* device, int textureWidth, int
 	if (FAILED(result))
 		return false;
 
-	// Create depth stencil view
 	D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc;
 	ZeroMemory(&dsvDesc, sizeof(dsvDesc));
 	dsvDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
@@ -846,7 +825,6 @@ bool Pipeline::InitializeDepthTarget(ID3D11Device* device, int textureWidth, int
 
 	device->CreateDepthStencilView(depthTexture.Get(), &dsvDesc, &m_depthSV);
 
-	// Create shader resource view
 	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc;
 	ZeroMemory(&srvDesc, sizeof(srvDesc));
 	srvDesc.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
@@ -869,7 +847,7 @@ bool Pipeline::InitializeShadowMap(ID3D11Device* device, int shadowMapSize)
 	shadowDesc.SampleDesc.Count = 1;
 	shadowDesc.Usage = D3D11_USAGE_DEFAULT;
 	shadowDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
-	shadowDesc.Format = DXGI_FORMAT_R24G8_TYPELESS; // same split as InitializeDepthTarget above
+	shadowDesc.Format = DXGI_FORMAT_R24G8_TYPELESS;
 
 	ComPtr<ID3D11Texture2D> shadowTexture;
 	HRESULT result = device->CreateTexture2D(&shadowDesc, nullptr, shadowTexture.GetAddressOf());
@@ -927,7 +905,6 @@ bool Pipeline::InitializeShadowSampler(ID3D11Device* device)
 	sd.AddressU = D3D11_TEXTURE_ADDRESS_BORDER;
 	sd.AddressV = D3D11_TEXTURE_ADDRESS_BORDER;
 	sd.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
-	// border = lit, so sampling outside the frustum doesn't read as shadowed
 	sd.BorderColor[0] = 1.0f;
 	sd.BorderColor[1] = 1.0f;
 	sd.BorderColor[2] = 1.0f;
