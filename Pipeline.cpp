@@ -177,6 +177,15 @@ void Pipeline::Update(ID3D11DeviceContext* deviceContext, glm::mat4x4 viewMatrix
 	m_shadowDebugNode->UpdatePSConstantBuffer<LitMaskBuffer>(deviceContext, litMaskBuffer, 0);
 }
 
+void Pipeline::SetInferenceCachingEnabled(bool enabled)
+{
+	if (m_inferenceCachingEnabled == enabled)
+		return;
+
+	m_inferenceCachingEnabled = enabled;
+	m_inferenceCacheValid = false;
+}
+
 void Pipeline::SceneUpdate(ID3D11DeviceContext* deviceContext, glm::mat4x4 worldMatrix, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix)
 {
 	MatrixBuffer matrixBuffer;
@@ -229,6 +238,8 @@ bool Pipeline::UpdateHatchCache(Scene* scene, glm::mat4x4 viewMatrix, glm::mat4x
 void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* scene, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix)
 {
 	bool directionFieldChanged = UpdateHatchCache(scene, viewMatrix, projectionMatrix);
+	bool runInference = !m_inferenceCachingEnabled || !m_inferenceCacheValid || directionFieldChanged;
+	m_inferenceCacheValid = true;
 
 	if (m_shadowMappingEnabled)
 		RenderShadowPass(deviceContext, scene);
@@ -247,7 +258,8 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 	deviceContext->ClearRenderTargetView(m_normalRTV.Get(), CLEAR_COLOR);
 	deviceContext->ClearRenderTargetView(m_hatchRTV.Get(), CLEAR_COLOR);
 	deviceContext->ClearRenderTargetView(m_matcapRTV.Get(), CLEAR_COLOR);
-	deviceContext->ClearRenderTargetView(m_curvatureRTV.Get(), CLEAR_COLOR);
+	if (runInference)
+		deviceContext->ClearRenderTargetView(m_curvatureRTV.Get(), CLEAR_COLOR);
 	deviceContext->ClearRenderTargetView(m_hatch2RTV.Get(), CLEAR_COLOR);
 	deviceContext->ClearRenderTargetView(m_reliabilityRTV.Get(), CLEAR_COLOR);
 	deviceContext->ClearRenderTargetView(m_albedoRTV.Get(), CLEAR_COLOR);
@@ -319,7 +331,7 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 
 	Unbind(deviceContext);
 
-	RenderCurvaturePass(deviceContext);
+	RenderCurvaturePass(deviceContext, runInference);
 	RenderHatchingPass(deviceContext, directionFieldChanged);
 
 	RenderLitMaskPass(deviceContext);
@@ -331,8 +343,11 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 	RenderFlatCompositePass(deviceContext, m_curvatureMaskedSRV.Get(), m_flatCompositeCurvatureRTV.Get());
 }
 
-void Pipeline::RenderCurvaturePass(ID3D11DeviceContext* deviceContext)
+void Pipeline::RenderCurvaturePass(ID3D11DeviceContext* deviceContext, bool runInference)
 {
+	if (!runInference)
+		return;
+
 	m_inferenceNode->Evaluate(deviceContext, m_normalSRV.Get(), m_depthPassthruSRV.Get());
 
 	ID3D11RenderTargetView* curvatureRTVPtr = m_curvatureRTV.Get();

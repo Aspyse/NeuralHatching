@@ -98,6 +98,16 @@ void Viewport::SetShadowMappingEnabled(bool enabled)
 	m_pipeline->SetShadowMappingEnabled(enabled);
 }
 
+bool Viewport::IsInferenceCachingEnabled() const
+{
+	return m_pipeline->IsInferenceCachingEnabled();
+}
+
+void Viewport::SetInferenceCachingEnabled(bool enabled)
+{
+	m_pipeline->SetInferenceCachingEnabled(enabled);
+}
+
 void Viewport::RebuildViews()
 {
 	// read by Render() and UI

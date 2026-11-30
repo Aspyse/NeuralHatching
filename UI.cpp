@@ -180,6 +180,23 @@ bool UI::Frame()
 			ImGui::EndMenu();
 		}
 
+		if (ImGui::BeginMenu("System"))
+		{
+			bool inferenceCachingEnabled = m_viewport->IsInferenceCachingEnabled();
+			if (ImGui::MenuItem("Cache Inference", nullptr, inferenceCachingEnabled))
+				m_viewport->SetInferenceCachingEnabled(!inferenceCachingEnabled);
+
+			ImGui::Separator();
+
+			if (ImGui::MenuItem("Capture Datapoint"))
+				m_viewport->CaptureDatapoint();
+
+			if (ImGui::MenuItem("Autocapture for Model"))
+				m_synthesizeCallback();
+
+			ImGui::EndMenu();
+		}
+
 		menuBarHeight = ImGui::GetFrameHeight();
 		ImGui::EndMainMenuBar();
 	}
@@ -346,18 +363,6 @@ bool UI::Frame()
 				m_scene->DeleteModel(it->first);
 				selected_key = 0;
 			}
-		}
-
-		ImGui::Separator();
-
-		if (ImGui::Button("Capture Datapoint"))
-		{
-			m_viewport->CaptureDatapoint();
-		}
-
-		if (ImGui::Button("Autocapture for model"))
-		{
-			m_synthesizeCallback();
 		}
 
 		ImGui::End();

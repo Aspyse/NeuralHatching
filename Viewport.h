@@ -102,6 +102,8 @@ public:
 	void SetLightDirection(const glm::vec3& dir);
 	bool IsShadowMappingEnabled() const;
 	void SetShadowMappingEnabled(bool enabled);
+	bool IsInferenceCachingEnabled() const;
+	void SetInferenceCachingEnabled(bool enabled);
 
 	void CaptureDatapoint(std::wstring = L"");
 

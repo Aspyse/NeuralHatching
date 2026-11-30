@@ -106,6 +106,8 @@ public:
 	void RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* scene, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix);
 	void CompositeView(ID3D11DeviceContext* deviceContext, int shadingMode, D3D11_VIEWPORT viewportRect, bool drawGrid = true);
 	void SetShadowMappingEnabled(bool enabled) { m_shadowMappingEnabled = enabled; }
+	void SetInferenceCachingEnabled(bool enabled);
+	bool IsInferenceCachingEnabled() const { return m_inferenceCachingEnabled; }
 
 	void CaptureDatapoint(ID3D11DeviceContext* deviceContext, std::wstring prefix = L"");
 
@@ -124,7 +126,7 @@ private:
 
 	void RenderGrid(ID3D11DeviceContext* deviceContext, D3D11_VIEWPORT viewportRect);
 
-	void RenderCurvaturePass(ID3D11DeviceContext* deviceContext);
+	void RenderCurvaturePass(ID3D11DeviceContext* deviceContext, bool runInference);
 	void RenderEdgePass(ID3D11DeviceContext* deviceContext);
 
 	void RenderHatchingPass(ID3D11DeviceContext* deviceContext, bool directionFieldChanged);
@@ -148,6 +150,8 @@ private:
 	const float CLEAR_COLOR[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 	int m_bufferWidth, m_bufferHeight;
 	bool m_shadowMappingEnabled = true;
+	bool m_inferenceCachingEnabled = true;
+	bool m_inferenceCacheValid = false;
 
 	ComPtr<ID3D11SamplerState> m_sampler, m_materialSampler;
 	ComPtr<ID3D11BlendState> m_alphaBlendState;
