@@ -95,6 +95,12 @@ private:
 		glm::vec2 nearFar;
 		glm::vec2 pad;
 	};
+	struct ToneThresholdBuffer
+	{
+		float primaryHatchThreshold;
+		float perpendicularHatchThreshold;
+		glm::vec2 pad;
+	};
 
 public:
 	Pipeline() {};
@@ -108,6 +114,10 @@ public:
 	void SetShadowMappingEnabled(bool enabled) { m_shadowMappingEnabled = enabled; }
 	void SetInferenceCachingEnabled(bool enabled);
 	bool IsInferenceCachingEnabled() const { return m_inferenceCachingEnabled; }
+	float GetPrimaryHatchToneThreshold() const { return m_primaryHatchToneThreshold; }
+	void SetPrimaryHatchToneThreshold(float threshold);
+	float GetPerpendicularHatchToneThreshold() const { return m_perpendicularHatchToneThreshold; }
+	void SetPerpendicularHatchToneThreshold(float threshold);
 
 	void CaptureDatapoint(ID3D11DeviceContext* deviceContext, std::wstring prefix = L"");
 
@@ -186,6 +196,8 @@ private:
 	std::unique_ptr<HatchTraceNode> m_hatchTraceNode, m_hatch2TraceNode, m_curvatureTraceNode, m_curvaturePerpendicularTraceNode;
 
 	bool m_hatchCacheValid = false;
+	float m_primaryHatchToneThreshold = 0.0f;
+	float m_perpendicularHatchToneThreshold = 0.3f;
 	glm::mat4x4 m_cachedHatchViewMatrix;
 	glm::mat4x4 m_cachedHatchProjectionMatrix;
 	std::unordered_map<uint64_t, glm::mat4x4> m_cachedHatchModelMatrices;

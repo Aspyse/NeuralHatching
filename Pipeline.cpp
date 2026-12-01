@@ -1,4 +1,5 @@
 #include "Pipeline.h"
+#include <algorithm>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstring>
 
@@ -112,6 +113,7 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 	m_edgeNode->AddPSConstantBuffer<EdgeBuffer>(device);
 	m_hatchLineNode->AddVSConstantBuffer<HatchLineBuffer>(device);
 	m_hatchLineNode->AddPSConstantBuffer<HatchLineBuffer>(device);
+	m_flatToneCompositeNode->AddPSConstantBuffer<ToneThresholdBuffer>(device);
 
 	m_shadowDepthNode->AddVSConstantBuffer<ShadowMatrixBuffer>(device);
 	m_litMaskNode->AddPSConstantBuffer<LitMaskBuffer>(device);
@@ -619,12 +621,24 @@ void Pipeline::RenderFlatToneCompositePass(ID3D11DeviceContext* deviceContext)
 	};
 	deviceContext->PSSetShaderResources(0, 6, inputs);
 	deviceContext->PSSetSamplers(0, 1, m_sampler.GetAddressOf());
+	ToneThresholdBuffer thresholds = { m_primaryHatchToneThreshold, m_perpendicularHatchToneThreshold, glm::vec2(0.0f) };
+	m_flatToneCompositeNode->UpdatePSConstantBuffer<ToneThresholdBuffer>(deviceContext, thresholds, 0);
 	m_flatToneCompositeNode->Render(deviceContext);
 	deviceContext->Draw(3, 0);
 
 	ID3D11ShaderResourceView* nullSRVs[6] = {};
 	deviceContext->PSSetShaderResources(0, 6, nullSRVs);
 	Unbind(deviceContext);
+}
+
+void Pipeline::SetPrimaryHatchToneThreshold(float threshold)
+{
+	m_primaryHatchToneThreshold = std::clamp(threshold, 0.0f, 1.0f);
+}
+
+void Pipeline::SetPerpendicularHatchToneThreshold(float threshold)
+{
+	m_perpendicularHatchToneThreshold = std::clamp(threshold, 0.0f, 1.0f);
 }
 
 void Pipeline::RenderHatchOutline(ID3D11DeviceContext* deviceContext, ID3D11ShaderResourceView* hatchSRV, ID3D11RenderTargetView* outlinedRTV)

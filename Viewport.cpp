@@ -108,6 +108,26 @@ void Viewport::SetInferenceCachingEnabled(bool enabled)
 	m_pipeline->SetInferenceCachingEnabled(enabled);
 }
 
+float Viewport::GetPrimaryHatchToneThreshold() const
+{
+	return m_pipeline->GetPrimaryHatchToneThreshold();
+}
+
+void Viewport::SetPrimaryHatchToneThreshold(float threshold)
+{
+	m_pipeline->SetPrimaryHatchToneThreshold(threshold);
+}
+
+float Viewport::GetPerpendicularHatchToneThreshold() const
+{
+	return m_pipeline->GetPerpendicularHatchToneThreshold();
+}
+
+void Viewport::SetPerpendicularHatchToneThreshold(float threshold)
+{
+	m_pipeline->SetPerpendicularHatchToneThreshold(threshold);
+}
+
 void Viewport::RebuildViews()
 {
 	// read by Render() and UI

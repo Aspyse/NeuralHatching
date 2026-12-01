@@ -5,6 +5,13 @@ Texture2D perpendicularHatchTexture : register(t3);
 Texture2D toneTexture : register(t4);
 Texture2D depthTexture : register(t5);
 
+cbuffer ToneThresholdBuffer : register(b0)
+{
+    float primaryHatchThreshold;
+    float perpendicularHatchThreshold;
+    float2 toneThresholdPadding;
+};
+
 struct PixelInputType
 {
     float2 uv : TEXCOORD0;
@@ -23,10 +30,8 @@ float4 FlatToneCompositePixelShader(PixelInputType input) : SV_TARGET
     float perpendicularHatch = perpendicularHatchTexture.Load(int3(pixel, 0)).r;
     float tone = toneTexture.Load(int3(pixel, 0)).r;
 
-    const float darkThreshold = 0.25f;
-    const float lightThreshold = 0.50f;
-    float darkHatch = tone <= darkThreshold ? neuralHatch : 1.0f;
-    float perpendicularInk = tone <= lightThreshold ? perpendicularHatch : 1.0f;
+    float darkHatch = tone <= primaryHatchThreshold ? neuralHatch : 1.0f;
+    float perpendicularInk = tone <= perpendicularHatchThreshold ? perpendicularHatch : 1.0f;
     float ink = min(edge, min(darkHatch, perpendicularInk));
     return float4(albedo * ink, 1);
 }

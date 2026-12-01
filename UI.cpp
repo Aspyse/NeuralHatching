@@ -399,6 +399,15 @@ bool UI::Frame()
 			m_viewport->SetShadowMappingEnabled(shadowMappingEnabled);
 
 		ImGui::Separator();
+		float primaryThreshold = m_viewport->GetPrimaryHatchToneThreshold();
+		if (ImGui::SliderFloat("Primary Hatch Threshold", &primaryThreshold, 0.0f, 1.0f, "%.2f"))
+			m_viewport->SetPrimaryHatchToneThreshold(primaryThreshold);
+
+		float perpendicularThreshold = m_viewport->GetPerpendicularHatchToneThreshold();
+		if (ImGui::SliderFloat("Perpendicular Hatch Threshold", &perpendicularThreshold, 0.0f, 1.0f, "%.2f"))
+			m_viewport->SetPerpendicularHatchToneThreshold(perpendicularThreshold);
+
+		ImGui::Separator();
 
 		auto it = m_scene->GetModels().find(selected_key);
 		if (it != m_scene->GetModels().end())

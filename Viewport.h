@@ -110,6 +110,10 @@ public:
 	void SetShadowMappingEnabled(bool enabled);
 	bool IsInferenceCachingEnabled() const;
 	void SetInferenceCachingEnabled(bool enabled);
+	float GetPrimaryHatchToneThreshold() const;
+	void SetPrimaryHatchToneThreshold(float threshold);
+	float GetPerpendicularHatchToneThreshold() const;
+	void SetPerpendicularHatchToneThreshold(float threshold);
 
 	void CaptureDatapoint(std::wstring = L"");
 
