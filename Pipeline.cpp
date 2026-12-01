@@ -23,12 +23,15 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 	result = CreateRenderTarget(device, m_flatCompositeRTV.GetAddressOf(), m_flatCompositeSRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_flatComposite2RTV.GetAddressOf(), m_flatComposite2SRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_flatCompositeCurvatureRTV.GetAddressOf(), m_flatCompositeCurvatureSRV.GetAddressOf(), textureWidth, textureHeight);
+	result = CreateRenderTarget(device, m_flatToneCompositeRTV.GetAddressOf(), m_flatToneCompositeSRV.GetAddressOf(), textureWidth, textureHeight);
 
 	result = CreateRenderTarget(device, m_hatchLinesRTV.GetAddressOf(), m_hatchLinesSRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_hatch2LinesRTV.GetAddressOf(), m_hatch2LinesSRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_curvatureLinesRTV.GetAddressOf(), m_curvatureLinesSRV.GetAddressOf(), textureWidth, textureHeight);
+	result = CreateRenderTarget(device, m_curvaturePerpendicularLinesRTV.GetAddressOf(), m_curvaturePerpendicularLinesSRV.GetAddressOf(), textureWidth, textureHeight);
 
 	result = CreateRenderTarget(device, m_litMaskRTV.GetAddressOf(), m_litMaskSRV.GetAddressOf(), textureWidth, textureHeight);
+	result = CreateRenderTarget(device, m_toneMaskRTV.GetAddressOf(), m_toneMaskSRV.GetAddressOf(), textureWidth, textureHeight);
 
 	result = CreateRenderTarget(device, m_hatchMaskedRTV.GetAddressOf(), m_hatchMaskedSRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_hatch2MaskedRTV.GetAddressOf(), m_hatch2MaskedSRV.GetAddressOf(), textureWidth, textureHeight);
@@ -50,6 +53,8 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 
 	m_flatCompositeNode = std::make_unique<Node>();
 	m_flatCompositeNode->Initialize(device, L"Shaders/fullscreen.hlsl", L"Shaders/flat_composite.hlsl", "BaseVertexShader", "FlatCompositePixelShader");
+	m_flatToneCompositeNode = std::make_unique<Node>();
+	m_flatToneCompositeNode->Initialize(device, L"Shaders/fullscreen.hlsl", L"Shaders/flat_tone_composite.hlsl", "BaseVertexShader", "FlatToneCompositePixelShader");
 
 	m_outNode = std::make_unique<Node>();
 	m_outNode->Initialize(device, L"Shaders/fullscreen.hlsl", L"Shaders/fullscreen.hlsl", "BaseVertexShader", "PostprocessShader");
@@ -74,6 +79,8 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 
 	m_litMaskNode = std::make_unique<Node>();
 	m_litMaskNode->Initialize(device, L"Shaders/fullscreen.hlsl", L"Shaders/lit_mask.hlsl", "BaseVertexShader", "LitMaskPixelShader");
+	m_toneMaskNode = std::make_unique<Node>();
+	m_toneMaskNode->Initialize(device, L"Shaders/fullscreen.hlsl", L"Shaders/lit_mask.hlsl", "BaseVertexShader", "ToneMaskPixelShader");
 
 	m_hatchMaskNode = std::make_unique<Node>();
 	m_hatchMaskNode->Initialize(device, L"Shaders/fullscreen.hlsl", L"Shaders/hatch_mask.hlsl", "BaseVertexShader", "HatchMaskPixelShader");
@@ -93,6 +100,9 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 	m_curvatureTraceNode = std::make_unique<HatchTraceNode>();
 	m_curvatureTraceNode->Initialize(device, L"Shaders/hatch.hlsl", "CSMain", 0.01f, 0.008f, 48, 0.0035f, 256, 256, 3u);
 
+	m_curvaturePerpendicularTraceNode = std::make_unique<HatchTraceNode>();
+	m_curvaturePerpendicularTraceNode->Initialize(device, L"Shaders/hatch.hlsl", "CSMain", 0.01f, 0.008f, 48, 0.0035f, 256, 256, 4u, true);
+
 	m_geometryNode->AddVSConstantBuffer<MatrixBuffer>(device);
 	m_geometryNode->AddPSConstantBuffer<MatrixBuffer>(device);
 	m_geometryNode->AddPSConstantBuffer<MaterialBuffer>(device);
@@ -105,6 +115,7 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 
 	m_shadowDepthNode->AddVSConstantBuffer<ShadowMatrixBuffer>(device);
 	m_litMaskNode->AddPSConstantBuffer<LitMaskBuffer>(device);
+	m_toneMaskNode->AddPSConstantBuffer<LitMaskBuffer>(device);
 	m_shadowDebugNode->AddPSConstantBuffer<LitMaskBuffer>(device);
 	InitializeDepthTarget(device, textureWidth, textureHeight);
 	InitializeShadowMap(device, m_shadowMapSize);
@@ -174,6 +185,7 @@ void Pipeline::Update(ID3D11DeviceContext* deviceContext, glm::mat4x4 viewMatrix
 	litMaskBuffer.shadowPad = glm::vec3(0.0f);
 
 	m_litMaskNode->UpdatePSConstantBuffer<LitMaskBuffer>(deviceContext, litMaskBuffer, 0);
+	m_toneMaskNode->UpdatePSConstantBuffer<LitMaskBuffer>(deviceContext, litMaskBuffer, 0);
 	m_shadowDebugNode->UpdatePSConstantBuffer<LitMaskBuffer>(deviceContext, litMaskBuffer, 0);
 }
 
@@ -335,12 +347,14 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 	RenderHatchingPass(deviceContext, directionFieldChanged);
 
 	RenderLitMaskPass(deviceContext);
+	RenderToneMaskPass(deviceContext);
 	RenderShadowDebugPass(deviceContext);
 	RenderHatchMaskPass(deviceContext);
 	RenderHatchOutlinePass(deviceContext);
 	RenderFlatCompositePass(deviceContext, m_hatchMaskedSRV.Get(), m_flatCompositeRTV.Get());
 	RenderFlatCompositePass(deviceContext, m_hatch2MaskedSRV.Get(), m_flatComposite2RTV.Get());
 	RenderFlatCompositePass(deviceContext, m_curvatureMaskedSRV.Get(), m_flatCompositeCurvatureRTV.Get());
+	RenderFlatToneCompositePass(deviceContext);
 }
 
 void Pipeline::RenderCurvaturePass(ID3D11DeviceContext* deviceContext, bool runInference)
@@ -386,6 +400,7 @@ void Pipeline::RenderHatchingPass(ID3D11DeviceContext* deviceContext, bool direc
 	RenderHatchLines(deviceContext, m_hatchTraceNode.get(), m_hatchSRV.Get(), m_hatchLinesRTV.Get(), inkColor);
 	RenderHatchLines(deviceContext, m_hatch2TraceNode.get(), m_hatch2SRV.Get(), m_hatch2LinesRTV.Get(), inkColor);
 	RenderHatchLines(deviceContext, m_curvatureTraceNode.get(), m_curvatureSRV.Get(), m_curvatureLinesRTV.Get(), inkColor);
+	RenderHatchLines(deviceContext, m_curvaturePerpendicularTraceNode.get(), m_curvatureSRV.Get(), m_curvaturePerpendicularLinesRTV.Get(), inkColor);
 }
 
 void Pipeline::RenderHatchLines(ID3D11DeviceContext* deviceContext, HatchTraceNode* tracer, ID3D11ShaderResourceView* fieldSRV, ID3D11RenderTargetView* targetRTV, glm::vec3 inkColor)
@@ -500,6 +515,24 @@ void Pipeline::RenderLitMaskPass(ID3D11DeviceContext* deviceContext)
 	Unbind(deviceContext);
 }
 
+void Pipeline::RenderToneMaskPass(ID3D11DeviceContext* deviceContext)
+{
+	ID3D11RenderTargetView* toneMaskRTVPtr = m_toneMaskRTV.Get();
+	deviceContext->OMSetRenderTargets(1, &toneMaskRTVPtr, nullptr);
+
+	ID3D11ShaderResourceView* srvs[] = { m_normalSRV.Get(), m_depthSRV.Get(), m_shadowDepthSRV.Get() };
+	deviceContext->PSSetShaderResources(0, 3, srvs);
+	deviceContext->PSSetSamplers(1, 1, m_shadowSampler.GetAddressOf());
+
+	m_toneMaskNode->Render(deviceContext);
+	deviceContext->Draw(3, 0);
+
+	ID3D11ShaderResourceView* nullSRVs[] = { nullptr, nullptr, nullptr };
+	deviceContext->PSSetShaderResources(0, 3, nullSRVs);
+
+	Unbind(deviceContext);
+}
+
 void Pipeline::RenderShadowDebugPass(ID3D11DeviceContext* deviceContext)
 {
 	ID3D11RenderTargetView* debugRTVPtr = m_shadowDebugRTV.Get();
@@ -521,17 +554,17 @@ void Pipeline::RenderShadowDebugPass(ID3D11DeviceContext* deviceContext)
 
 void Pipeline::RenderHatchMaskPass(ID3D11DeviceContext* deviceContext)
 {
-	RenderHatchMask(deviceContext, m_hatchLinesSRV.Get(), m_hatchMaskedRTV.Get());
-	RenderHatchMask(deviceContext, m_hatch2LinesSRV.Get(), m_hatch2MaskedRTV.Get());
-	RenderHatchMask(deviceContext, m_curvatureLinesSRV.Get(), m_curvatureMaskedRTV.Get());
+	RenderHatchMask(deviceContext, m_hatchLinesSRV.Get(), m_litMaskSRV.Get(), m_hatchMaskedRTV.Get());
+	RenderHatchMask(deviceContext, m_hatch2LinesSRV.Get(), m_litMaskSRV.Get(), m_hatch2MaskedRTV.Get());
+	RenderHatchMask(deviceContext, m_curvatureLinesSRV.Get(), m_litMaskSRV.Get(), m_curvatureMaskedRTV.Get());
 }
 
-void Pipeline::RenderHatchMask(ID3D11DeviceContext* deviceContext, ID3D11ShaderResourceView* hatchLinesSRV, ID3D11RenderTargetView* maskedRTV)
+void Pipeline::RenderHatchMask(ID3D11DeviceContext* deviceContext, ID3D11ShaderResourceView* hatchLinesSRV, ID3D11ShaderResourceView* maskSRV, ID3D11RenderTargetView* maskedRTV)
 {
 	ID3D11RenderTargetView* rtvPtr = maskedRTV;
 	deviceContext->OMSetRenderTargets(1, &rtvPtr, nullptr);
 
-	ID3D11ShaderResourceView* srvs[] = { hatchLinesSRV, m_litMaskSRV.Get() };
+	ID3D11ShaderResourceView* srvs[] = { hatchLinesSRV, maskSRV };
 	deviceContext->PSSetShaderResources(0, 2, srvs);
 
 	m_hatchMaskNode->Render(deviceContext);
@@ -568,6 +601,29 @@ void Pipeline::RenderFlatCompositePass(ID3D11DeviceContext* deviceContext, ID3D1
 
 	ID3D11ShaderResourceView* nullSRVs[4] = {};
 	deviceContext->PSSetShaderResources(0, 4, nullSRVs);
+	Unbind(deviceContext);
+}
+
+void Pipeline::RenderFlatToneCompositePass(ID3D11DeviceContext* deviceContext)
+{
+	ID3D11RenderTargetView* rtv = m_flatToneCompositeRTV.Get();
+	deviceContext->OMSetRenderTargets(1, &rtv, nullptr);
+
+	ID3D11ShaderResourceView* inputs[] = {
+		m_albedoSRV.Get(),
+		m_edgeSRV.Get(),
+		m_curvatureLinesSRV.Get(),
+		m_curvaturePerpendicularLinesSRV.Get(),
+		m_toneMaskSRV.Get(),
+		m_depthSRV.Get()
+	};
+	deviceContext->PSSetShaderResources(0, 6, inputs);
+	deviceContext->PSSetSamplers(0, 1, m_sampler.GetAddressOf());
+	m_flatToneCompositeNode->Render(deviceContext);
+	deviceContext->Draw(3, 0);
+
+	ID3D11ShaderResourceView* nullSRVs[6] = {};
+	deviceContext->PSSetShaderResources(0, 6, nullSRVs);
 	Unbind(deviceContext);
 }
 
@@ -674,6 +730,12 @@ ID3D11ShaderResourceView* Pipeline::GetSRVForShadingMode(int shadingMode)
 		return m_flatComposite2SRV.Get();
 	case 21: // flat albedo with masked neural curvature hatch and geometry edges
 		return m_flatCompositeCurvatureSRV.Get();
+	case 22:
+		return m_curvaturePerpendicularLinesSRV.Get();
+	case 23:
+		return m_flatToneCompositeSRV.Get();
+	case 24:
+		return m_toneMaskSRV.Get();
 	default:
 		return nullptr;
 	}

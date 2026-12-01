@@ -101,16 +101,24 @@ namespace
 		ShadingMode::Crossfield2,
 		ShadingMode::Reliability,
 		ShadingMode::Curvature,
+		ShadingMode::CrossHatch,
+		ShadingMode::CrossHatch2,
+		ShadingMode::CurvatureHatch,
+		ShadingMode::CurvaturePerpendicularHatch,
 		ShadingMode::CrossHatchMasked,
 		ShadingMode::CrossHatch2Masked,
 		ShadingMode::CurvatureHatchMasked,
 		ShadingMode::LitMask,
+		ShadingMode::ShadowDebug,
+		ShadingMode::GeometryEdges,
 		ShadingMode::CrossHatchOutlined,
 		ShadingMode::CrossHatch2Outlined,
 		ShadingMode::CurvatureHatchOutlined,
 		ShadingMode::FlatComposite,
 		ShadingMode::FlatComposite2,
-		ShadingMode::FlatCompositeCurvature
+		ShadingMode::FlatCompositeCurvature,
+		ShadingMode::FlatCompositePerpendicular,
+		ShadingMode::NeuralHatchToneMask
 	};
 
 	bool GetViewportModeName(void* data, int index, const char** name)
@@ -138,13 +146,20 @@ bool UI::Frame()
 			{
 				ShadingMode mode = VIEWPORT_MODES[i];
 				if (mode == ShadingMode::Reliability ||
+					mode == ShadingMode::CrossHatch ||
+					mode == ShadingMode::CrossHatch2 ||
+					mode == ShadingMode::CurvatureHatch ||
+					mode == ShadingMode::CurvaturePerpendicularHatch ||
 					mode == ShadingMode::LitMask ||
+					mode == ShadingMode::ShadowDebug ||
+					mode == ShadingMode::GeometryEdges ||
 					mode == ShadingMode::CrossHatchMasked ||
 					mode == ShadingMode::CrossHatch2Masked ||
 					mode == ShadingMode::CurvatureHatchMasked ||
 					mode == ShadingMode::CrossHatchOutlined ||
 					mode == ShadingMode::CrossHatch2Outlined ||
-					mode == ShadingMode::CurvatureHatchOutlined)
+					mode == ShadingMode::CurvatureHatchOutlined ||
+					mode == ShadingMode::NeuralHatchToneMask)
 					visible[i] = false;
 			}
 			return visible;

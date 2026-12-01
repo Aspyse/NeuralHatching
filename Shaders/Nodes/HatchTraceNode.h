@@ -28,15 +28,15 @@ private:
 		int occGridWidth;
 
 		int occGridHeight;
-		float pad;
-		glm::vec2 pad2;
+		int perpendicular;
+		glm::vec2 pad;
 	};
 
 public:
 	HatchTraceNode() {};
 	~HatchTraceNode() {};
 
-	bool Initialize(ID3D11Device* device, const wchar_t* csFilename, LPCSTR csEntrypoint, float seedSpacing, float jitterAmount, int maxSteps, float stepSize, int occGridWidth, int occGridHeight, unsigned int rngSeed);
+	bool Initialize(ID3D11Device* device, const wchar_t* csFilename, LPCSTR csEntrypoint, float seedSpacing, float jitterAmount, int maxSteps, float stepSize, int occGridWidth, int occGridHeight, unsigned int rngSeed, bool perpendicular = false);
 
 	void Trace(ID3D11DeviceContext* deviceContext, ID3D11ShaderResourceView* directionFieldSRV);
 
@@ -48,7 +48,7 @@ private:
 	bool InitializeComputeShader(ID3D11Device* device, const wchar_t* csFilename, LPCSTR csEntrypoint);
 	bool InitializeSeedBuffer(ID3D11Device* device, float seedSpacing, float jitterAmount, unsigned int rngSeed);
 	bool InitializeOutputBuffers(ID3D11Device* device, int occGridWidth, int occGridHeight);
-	bool InitializeTraceParamsBuffer(ID3D11Device* device, int maxSteps, float stepSize, int occGridWidth, int occGridHeight);
+	bool InitializeTraceParamsBuffer(ID3D11Device* device, int maxSteps, float stepSize, int occGridWidth, int occGridHeight, bool perpendicular);
 	bool InitializeSampler(ID3D11Device* device);
 
 	std::vector<glm::vec2> GenerateJitteredGrid(float spacing, float jitterAmount, unsigned int rngSeed);

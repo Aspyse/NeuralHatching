@@ -220,8 +220,6 @@ void Viewport::CaptureDatapoint(std::wstring prefix)
 	m_pipeline->CaptureDatapoint(m_deviceContext.Get(), prefix);
 }
 
-
-
 // ETC
 
 void Viewport::ResetViewport(float width, float height)

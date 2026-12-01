@@ -135,12 +135,14 @@ private:
 
 	void RenderShadowPass(ID3D11DeviceContext* deviceContext, Scene* scene);
 	void RenderLitMaskPass(ID3D11DeviceContext* deviceContext);
+	void RenderToneMaskPass(ID3D11DeviceContext* deviceContext);
 	void RenderShadowDebugPass(ID3D11DeviceContext* deviceContext);
 	void RenderHatchMaskPass(ID3D11DeviceContext* deviceContext);
-	void RenderHatchMask(ID3D11DeviceContext* deviceContext, ID3D11ShaderResourceView* hatchLinesSRV, ID3D11RenderTargetView* maskedRTV);
+	void RenderHatchMask(ID3D11DeviceContext* deviceContext, ID3D11ShaderResourceView* hatchLinesSRV, ID3D11ShaderResourceView* maskSRV, ID3D11RenderTargetView* maskedRTV);
 	void RenderHatchOutlinePass(ID3D11DeviceContext* deviceContext);
 	void RenderHatchOutline(ID3D11DeviceContext* deviceContext, ID3D11ShaderResourceView* hatchSRV, ID3D11RenderTargetView* outlinedRTV);
 	void RenderFlatCompositePass(ID3D11DeviceContext* deviceContext, ID3D11ShaderResourceView* hatchSRV, ID3D11RenderTargetView* targetRTV);
+	void RenderFlatToneCompositePass(ID3D11DeviceContext* deviceContext);
 
 	void Unbind(ID3D11DeviceContext* deviceContext);
 
@@ -156,15 +158,15 @@ private:
 	ComPtr<ID3D11SamplerState> m_sampler, m_materialSampler;
 	ComPtr<ID3D11BlendState> m_alphaBlendState;
 
-	ComPtr<ID3D11RenderTargetView> m_normalRTV, m_hatchRTV, m_hatch2RTV, m_matcapRTV, m_outRTV, m_depthPassthruRTV, m_reliabilityRTV, m_albedoRTV, m_roughnessRTV, m_curvatureRTV, m_edgeRTV, m_flatCompositeRTV, m_flatComposite2RTV, m_flatCompositeCurvatureRTV;
-	ComPtr<ID3D11ShaderResourceView> m_normalSRV, m_hatchSRV,m_hatch2SRV, m_depthSRV, m_matcapSRV, m_depthPassthruSRV, m_reliabilitySRV, m_albedoSRV, m_roughnessSRV, m_curvatureSRV, m_edgeSRV, m_flatCompositeSRV, m_flatComposite2SRV, m_flatCompositeCurvatureSRV;
+	ComPtr<ID3D11RenderTargetView> m_normalRTV, m_hatchRTV, m_hatch2RTV, m_matcapRTV, m_outRTV, m_depthPassthruRTV, m_reliabilityRTV, m_albedoRTV, m_roughnessRTV, m_curvatureRTV, m_edgeRTV, m_flatCompositeRTV, m_flatComposite2RTV, m_flatCompositeCurvatureRTV, m_flatToneCompositeRTV;
+	ComPtr<ID3D11ShaderResourceView> m_normalSRV, m_hatchSRV,m_hatch2SRV, m_depthSRV, m_matcapSRV, m_depthPassthruSRV, m_reliabilitySRV, m_albedoSRV, m_roughnessSRV, m_curvatureSRV, m_edgeSRV, m_flatCompositeSRV, m_flatComposite2SRV, m_flatCompositeCurvatureSRV, m_flatToneCompositeSRV;
 	ComPtr<ID3D11DepthStencilView> m_depthSV;
 
-	ComPtr<ID3D11RenderTargetView> m_hatchLinesRTV, m_hatch2LinesRTV, m_curvatureLinesRTV;
-	ComPtr<ID3D11ShaderResourceView> m_hatchLinesSRV, m_hatch2LinesSRV, m_curvatureLinesSRV;
+	ComPtr<ID3D11RenderTargetView> m_hatchLinesRTV, m_hatch2LinesRTV, m_curvatureLinesRTV, m_curvaturePerpendicularLinesRTV;
+	ComPtr<ID3D11ShaderResourceView> m_hatchLinesSRV, m_hatch2LinesSRV, m_curvatureLinesSRV, m_curvaturePerpendicularLinesSRV;
 
-	ComPtr<ID3D11RenderTargetView> m_litMaskRTV, m_hatchMaskedRTV, m_hatch2MaskedRTV, m_curvatureMaskedRTV;
-	ComPtr<ID3D11ShaderResourceView> m_litMaskSRV, m_hatchMaskedSRV, m_hatch2MaskedSRV, m_curvatureMaskedSRV;
+	ComPtr<ID3D11RenderTargetView> m_litMaskRTV, m_toneMaskRTV, m_hatchMaskedRTV, m_hatch2MaskedRTV, m_curvatureMaskedRTV;
+	ComPtr<ID3D11ShaderResourceView> m_litMaskSRV, m_toneMaskSRV, m_hatchMaskedSRV, m_hatch2MaskedSRV, m_curvatureMaskedSRV;
 
 	ComPtr<ID3D11RenderTargetView> m_hatchOutlinedRTV, m_hatch2OutlinedRTV, m_curvatureOutlinedRTV;
 	ComPtr<ID3D11ShaderResourceView> m_hatchOutlinedSRV, m_hatch2OutlinedSRV, m_curvatureOutlinedSRV;
@@ -179,9 +181,9 @@ private:
 	glm::mat4x4 m_lightViewMatrix, m_lightProjectionMatrix;
 
 	std::unique_ptr<GeometryNode> m_geometryNode, m_shadowDepthNode;
-	std::unique_ptr<Node> m_matcapNode, m_flatCompositeNode, m_outNode, m_depthPassthruNode, m_gridNode, m_curvaturePostNode, m_edgeNode, m_hatchLineNode, m_litMaskNode, m_hatchMaskNode, m_hatchOutlineNode, m_shadowDebugNode;
+	std::unique_ptr<Node> m_matcapNode, m_flatCompositeNode, m_flatToneCompositeNode, m_outNode, m_depthPassthruNode, m_gridNode, m_curvaturePostNode, m_edgeNode, m_hatchLineNode, m_litMaskNode, m_toneMaskNode, m_hatchMaskNode, m_hatchOutlineNode, m_shadowDebugNode;
 	std::unique_ptr<InferenceNode> m_inferenceNode;
-	std::unique_ptr<HatchTraceNode> m_hatchTraceNode, m_hatch2TraceNode, m_curvatureTraceNode;
+	std::unique_ptr<HatchTraceNode> m_hatchTraceNode, m_hatch2TraceNode, m_curvatureTraceNode, m_curvaturePerpendicularTraceNode;
 
 	bool m_hatchCacheValid = false;
 	glm::mat4x4 m_cachedHatchViewMatrix;

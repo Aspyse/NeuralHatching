@@ -66,3 +66,20 @@ float4 LitMaskPixelShader(PixelInputType input) : SV_TARGET
     float lit = (NdotL > 0.0f && vis > 0.5f) ? 1.0f : 0.0f;
     return float4(lit.xxx, 1);
 }
+
+float4 ToneMaskPixelShader(PixelInputType input) : SV_TARGET
+{
+    float depth = depthTexture.Sample(pointClamp, input.uv).r;
+    if (depth == 1)
+        return float4(1, 1, 1, 1);
+
+    float3 normal = normalize(normalTexture.Sample(pointClamp, input.uv).rgb * 2 - 1);
+    float tone = saturate(dot(normal, normalize(-lightDirectionVS)));
+    if (shadowMappingEnabled != 0)
+    {
+        float3 viewPos = ReconstructViewPos(input.uv);
+        tone *= ShadowVisibility(mul(float4(viewPos, 1), invView));
+    }
+
+    return float4(tone.xxx, 1);
+}

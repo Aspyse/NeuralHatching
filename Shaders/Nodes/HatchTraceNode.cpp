@@ -5,14 +5,14 @@
 #include <random>
 #include <d3dcompiler.h>
 
-bool HatchTraceNode::Initialize(ID3D11Device* device, const wchar_t* csFilename, LPCSTR csEntrypoint, float seedSpacing, float jitterAmount, int maxSteps, float stepSize, int occGridWidth, int occGridHeight, unsigned int rngSeed)
+bool HatchTraceNode::Initialize(ID3D11Device* device, const wchar_t* csFilename, LPCSTR csEntrypoint, float seedSpacing, float jitterAmount, int maxSteps, float stepSize, int occGridWidth, int occGridHeight, unsigned int rngSeed, bool perpendicular)
 {
 	m_maxSteps = maxSteps;
 
 	if (!InitializeComputeShader(device, csFilename, csEntrypoint)) return false;
 	if (!InitializeSeedBuffer(device, seedSpacing, jitterAmount, rngSeed)) return false;
 	if (!InitializeOutputBuffers(device, occGridWidth, occGridHeight)) return false;
-	if (!InitializeTraceParamsBuffer(device, maxSteps, stepSize, occGridWidth, occGridHeight)) return false;
+	if (!InitializeTraceParamsBuffer(device, maxSteps, stepSize, occGridWidth, occGridHeight, perpendicular)) return false;
 	if (!InitializeSampler(device)) return false;
 
 	return true;
@@ -181,7 +181,7 @@ bool HatchTraceNode::InitializeOutputBuffers(ID3D11Device* device, int occGridWi
 	return true;
 }
 
-bool HatchTraceNode::InitializeTraceParamsBuffer(ID3D11Device* device, int maxSteps, float stepSize, int occGridWidth, int occGridHeight)
+bool HatchTraceNode::InitializeTraceParamsBuffer(ID3D11Device* device, int maxSteps, float stepSize, int occGridWidth, int occGridHeight, bool perpendicular)
 {
 	TraceParamsBuffer params = {};
 	params.maxSteps = maxSteps;
@@ -191,6 +191,7 @@ bool HatchTraceNode::InitializeTraceParamsBuffer(ID3D11Device* device, int maxSt
 	params.totalSeeds = m_totalSeeds;
 	params.occGridWidth = occGridWidth;
 	params.occGridHeight = occGridHeight;
+	params.perpendicular = perpendicular ? 1 : 0;
 
 	D3D11_BUFFER_DESC bd;
 	ZeroMemory(&bd, sizeof(bd));

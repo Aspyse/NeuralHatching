@@ -20,7 +20,8 @@ cbuffer TraceParams : register(b0)
     int TotalSeeds;
     int OccGridWidth;
     int OccGridHeight;
-    float pad;
+    int Perpendicular;
+    float2 pad;
 };
 
 StructuredBuffer<float2> SeedPoints : register(t1);
@@ -47,6 +48,8 @@ void CSMain(uint3 DTid : SV_DispatchThreadID)
     if (isAlive)
     {
         prevVelocity = CurvatureField.SampleLevel(LinearSampler, uv, 0).xy * 2.0f - 1.0f;
+        if (Perpendicular)
+            prevVelocity = float2(-prevVelocity.y, prevVelocity.x);
         if (dot(prevVelocity, prevVelocity) > 1.01f)
         {
             isAlive = false;
@@ -85,6 +88,8 @@ void CSMain(uint3 DTid : SV_DispatchThreadID)
         }
 
         float2 newVelocity = CurvatureField.SampleLevel(LinearSampler, uv, 0).xy * 2.0f - 1.0f;
+        if (Perpendicular)
+            newVelocity = float2(-newVelocity.y, newVelocity.x);
 
         if (dot(prevVelocity, newVelocity) < 0.0f)
             newVelocity = -newVelocity;
@@ -93,6 +98,8 @@ void CSMain(uint3 DTid : SV_DispatchThreadID)
         float2 midPos = currentPos + newVelocity * StepSize * 0.5f;
         float2 midUV = (midPos - BoundsMin) / (BoundsMax - BoundsMin);
         float2 midVelocity = CurvatureField.SampleLevel(LinearSampler, midUV, 0).xy * 2.0f - 1.0f;
+        if (Perpendicular)
+            midVelocity = float2(-midVelocity.y, midVelocity.x);
         
         if (dot(prevVelocity, midVelocity) < 0.0f)
             midVelocity = -midVelocity;
