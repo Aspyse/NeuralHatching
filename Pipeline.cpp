@@ -198,6 +198,7 @@ void Pipeline::SetInferenceCachingEnabled(bool enabled)
 
 	m_inferenceCachingEnabled = enabled;
 	m_inferenceCacheValid = false;
+	m_inferenceCacheNeedsFollowUp = false;
 }
 
 void Pipeline::SceneUpdate(ID3D11DeviceContext* deviceContext, glm::mat4x4 worldMatrix, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix)
@@ -252,8 +253,16 @@ bool Pipeline::UpdateHatchCache(Scene* scene, glm::mat4x4 viewMatrix, glm::mat4x
 void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* scene, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix)
 {
 	bool directionFieldChanged = UpdateHatchCache(scene, viewMatrix, projectionMatrix);
-	bool runInference = !m_inferenceCachingEnabled || !m_inferenceCacheValid || directionFieldChanged;
+	// Evaluate() copies this frame's inputs but runs the model on the previous
+	// staging buffer.  Keep one cache-refresh frame queued after a camera/model
+	// change so the final changed frame is consumed even after input stops.
+	bool queueInferenceFollowUp = m_inferenceCachingEnabled &&
+		(!m_inferenceCacheValid || directionFieldChanged);
+	const bool drainInferenceCache = m_inferenceCacheNeedsFollowUp;
+	bool runInference = !m_inferenceCachingEnabled || !m_inferenceCacheValid ||
+		directionFieldChanged || drainInferenceCache;
 	m_inferenceCacheValid = true;
+	m_inferenceCacheNeedsFollowUp = queueInferenceFollowUp;
 
 	if (m_shadowMappingEnabled)
 		RenderShadowPass(deviceContext, scene);
@@ -346,7 +355,10 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 	Unbind(deviceContext);
 
 	RenderCurvaturePass(deviceContext, runInference);
-	RenderHatchingPass(deviceContext, directionFieldChanged);
+	// Inference can run every frame with its cache disabled, but the traced
+	// hatches remain cached until a direction field changes. The one queued
+	// follow-up is the sole exception: it consumes the final changed input.
+	RenderHatchingPass(deviceContext, directionFieldChanged || drainInferenceCache);
 
 	RenderLitMaskPass(deviceContext);
 	RenderToneMaskPass(deviceContext);

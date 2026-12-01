@@ -164,6 +164,7 @@ private:
 	bool m_shadowMappingEnabled = true;
 	bool m_inferenceCachingEnabled = true;
 	bool m_inferenceCacheValid = false;
+	bool m_inferenceCacheNeedsFollowUp = false;
 
 	ComPtr<ID3D11SamplerState> m_sampler, m_materialSampler;
 	ComPtr<ID3D11BlendState> m_alphaBlendState;
