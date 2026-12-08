@@ -124,6 +124,29 @@ namespace
 		Check(first[mid].reliable, "sharp cylinder is reliable");
 	}
 
+	void TestWideFitResistsNoise()
+	{
+		// dense noisy cylinder, noise near 10 pct of the edge length like a scan
+		const float radius = 0.25f;
+		uint32_t seed = 12345;
+		auto jitter = [&]() {
+			seed = seed * 1664525u + 1013904223u;
+			return (float(seed >> 8) / float(1u << 24) - 0.5f) * 0.0016f;
+		};
+		Mesh mesh = MakeGrid(240, 160, true, [&](float s, float t) { return Cylinder(s, t, radius); });
+		for (auto& p : mesh.positions)
+			p += glm::vec3(jitter(), jitter(), jitter());
+
+		auto result = Curvature::Compute(mesh.positions, mesh.indices, 1.0f);
+		int aligned = 0, total = 0;
+		for (int r = 40; r < 120; r++)
+			for (int c = 0; c < 240; c += 7) {
+				total++;
+				aligned += std::abs(result[r * 241 + c].dir2.z) > 0.98f ? 1 : 0;
+			}
+		Check(aligned > total * 9 / 10, "noisy cylinder keeps its axis direction");
+	}
+
 	void TestTensorIsSignFree()
 	{
 		CurvatureInfo info;
@@ -152,6 +175,7 @@ int main()
 	TestSeamWelding();
 	TestDegenerateInputs();
 	TestReliabilityIsNotScaleDependentAcrossCalls();
+	TestWideFitResistsNoise();
 	TestTensorIsSignFree();
 
 	if (failures == 0)

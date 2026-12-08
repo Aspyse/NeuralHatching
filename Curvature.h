@@ -25,6 +25,11 @@ public:
 
 	static constexpr float RELIABLE_RATIO = 0.6f;
 	static constexpr float CURVATURE_THRESHOLD = 30.0f;
+	// fit neighbourhood is a world space ball, gaussian weighted with sigma half the radius
+	// coarse meshes with fewer than MIN_FIT_POINTS inside fall back to up to MAX_RINGS unweighted rings
+	static constexpr float FIT_RADIUS = 0.06f;
+	// neighbours whose normal turns away more than this cosine are left out so thin parts do not fold in
+	static constexpr float MIN_FACING = 0.5f;
 	static constexpr int MIN_FIT_POINTS = 12;
 	static constexpr int MAX_RINGS = 3;
 };

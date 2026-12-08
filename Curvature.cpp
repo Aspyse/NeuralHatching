@@ -87,14 +87,37 @@ namespace
 		return mesh;
 	}
 
-	// Breadth first rings around center, at least two rings and more until MIN_FIT_POINTS or MAX_RINGS
-	void GatherNeighborhood(uint32_t center, const WeldedMesh& mesh, std::vector<uint32_t>& out, std::unordered_map<uint32_t, int>& visited)
+	// Vertices connected to center inside the ball that face roughly the same way
+	// Returns false when that is too few points and plain rings were used instead
+	bool GatherNeighborhood(uint32_t center, const WeldedMesh& mesh, const std::vector<glm::vec3>& positions,
+		const std::vector<glm::dvec3>& unitNormals, double radius, std::vector<uint32_t>& out, std::unordered_map<uint32_t, int>& visited)
 	{
 		out.clear();
 		visited.clear();
 		visited[center] = 0;
-		std::vector<uint32_t> frontier{ center };
+		const glm::dvec3 origin = positions[center];
+		std::vector<uint32_t> stack{ center };
+		while (!stack.empty()) {
+			uint32_t v = stack.back();
+			stack.pop_back();
+			for (uint32_t n : mesh.neighbors[v]) {
+				if (visited.count(n))
+					continue;
+				visited[n] = 1;
+				glm::dvec3 d = glm::dvec3(positions[n]) - origin;
+				if (glm::dot(d, d) > radius * radius || glm::dot(unitNormals[n], unitNormals[center]) < Curvature::MIN_FACING)
+					continue;
+				out.push_back(n);
+				stack.push_back(n);
+			}
+		}
+		if (out.size() >= Curvature::MIN_FIT_POINTS)
+			return true;
 
+		out.clear();
+		visited.clear();
+		visited[center] = 0;
+		std::vector<uint32_t> frontier{ center };
 		for (int ring = 1; ring <= Curvature::MAX_RINGS; ring++) {
 			std::vector<uint32_t> next;
 			for (uint32_t v : frontier)
@@ -107,6 +130,7 @@ namespace
 			if (frontier.empty() || (ring >= 2 && out.size() >= Curvature::MIN_FIT_POINTS))
 				break;
 		}
+		return false;
 	}
 
 	glm::dvec3 AnyPerpendicular(const glm::dvec3& n)
@@ -123,10 +147,10 @@ namespace
 		glm::dvec3 dirMinor = glm::dvec3(0.0);
 	};
 
-	// Least squares height field z = a x^2 + b xy + c y^2 + d x + e y in the vertex frame
-	// Principal curvatures come from the fitted surface at the vertex itself
+	// Weighted least squares height field z = a x^2 + b xy + c y^2 + d x + e y in the vertex frame
+	// Principal curvatures come from the fitted surface at the vertex itself, sigma 0 means unweighted
 	bool FitQuadric(const glm::dvec3& origin, const glm::dvec3& normal, const std::vector<glm::vec3>& positions,
-		const std::vector<uint32_t>& neighborhood, QuadricFit& fit)
+		const std::vector<uint32_t>& neighborhood, double sigma, QuadricFit& fit)
 	{
 		const glm::dvec3 u = AnyPerpendicular(normal);
 		const glm::dvec3 v = glm::cross(normal, u);
@@ -147,16 +171,18 @@ namespace
 		Eigen::MatrixXd A(count, unknowns);
 		Eigen::VectorXd z(count);
 		for (int r = 0; r < count; r++) {
-			glm::dvec3 d = (glm::dvec3(positions[neighborhood[r]]) - origin) / h;
+			glm::dvec3 offset = glm::dvec3(positions[neighborhood[r]]) - origin;
+			double rowWeight = sigma > 0.0 ? std::exp(-glm::dot(offset, offset) / (4.0 * sigma * sigma)) : 1.0;
+			glm::dvec3 d = offset / h;
 			double x = glm::dot(d, u), y = glm::dot(d, v);
-			A(r, 0) = x * x;
-			A(r, 1) = x * y;
-			A(r, 2) = y * y;
+			A(r, 0) = rowWeight * x * x;
+			A(r, 1) = rowWeight * x * y;
+			A(r, 2) = rowWeight * y * y;
 			if (withSlope) {
-				A(r, 3) = x;
-				A(r, 4) = y;
+				A(r, 3) = rowWeight * x;
+				A(r, 4) = rowWeight * y;
 			}
-			z(r) = glm::dot(d, normal);
+			z(r) = rowWeight * glm::dot(d, normal);
 		}
 
 		Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(A);
@@ -212,6 +238,14 @@ std::vector<CurvatureInfo> Curvature::Compute(const std::vector<glm::vec3>& posi
 	Logging::DEBUG_LOG(L"FITTING CURVATURE...");
 	Logging::DEBUG_START();
 
+	std::vector<glm::dvec3> unitNormals(positions.size(), glm::dvec3(0.0));
+	for (size_t i = 0; i < positions.size(); i++) {
+		double length = glm::length(mesh.areaNormals[i]);
+		if (length > 0.0)
+			unitNormals[i] = mesh.areaNormals[i] / length;
+	}
+	const double fitRadius = FIT_RADIUS / worldScale;
+
 	std::vector<uint32_t> neighborhood;
 	std::unordered_map<uint32_t, int> visited;
 	for (uint32_t i = 0; i < positions.size(); i++) {
@@ -228,11 +262,11 @@ std::vector<CurvatureInfo> Curvature::Compute(const std::vector<glm::vec3>& posi
 		if (mesh.neighbors[i].size() < 3 || !(normalLength > 0.0))
 			continue;
 
-		GatherNeighborhood(i, mesh, neighborhood, visited);
+		const bool insideBall = GatherNeighborhood(i, mesh, positions, unitNormals, fitRadius, neighborhood, visited);
 
 		QuadricFit fit;
-		const glm::dvec3 normal = mesh.areaNormals[i] / normalLength;
-		if (!FitQuadric(glm::dvec3(positions[i]), normal, positions, neighborhood, fit))
+		const double sigma = insideBall ? 0.5 * fitRadius : 0.0;
+		if (!FitQuadric(glm::dvec3(positions[i]), unitNormals[i], positions, neighborhood, sigma, fit))
 			continue;
 
 		CurvatureInfo& info = curvatures[i];
