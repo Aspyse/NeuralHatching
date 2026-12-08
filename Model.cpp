@@ -1,5 +1,8 @@
 #include "Model.h"
 #include "Curvature.h"
+#include "ObjText.h"
+#include <fstream>
+#include <sstream>
 #include <miniply.h>
 #include "rapidobj/rapidobj.hpp"
 #include <fastgltf/tools.hpp>
@@ -197,7 +200,12 @@ bool Model::LoadOBJ(const char* filename)
 	m_vertices.clear();
 	m_indices.clear();
 
-	rapidobj::Result result = rapidobj::ParseFile(filename);
+	std::ifstream file(filename, std::ios::binary);
+	if (!file)
+		return false;
+	std::istringstream filtered(StripUnsupportedObjLines(file));
+	auto materials = rapidobj::MaterialLibrary::SearchPath(std::filesystem::path(filename).parent_path(), rapidobj::Load::Optional);
+	rapidobj::Result result = rapidobj::ParseStream(filtered, materials);
 
 	if (result.error) {
 		OutputDebugStringA(result.error.code.message().c_str());

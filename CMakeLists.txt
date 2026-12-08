@@ -116,6 +116,7 @@ add_executable (NeuralHatching
 	"Pipeline.cpp"
 	"Curvature.h"
 	"Curvature.cpp" 
+	"ObjText.h"
 	"Include/Logging.h" "Scene.h" "Scene.cpp")
 
 target_include_directories (NeuralHatching PRIVATE
@@ -195,3 +196,8 @@ target_include_directories(CurvatureTests PRIVATE
 )
 target_link_libraries(CurvatureTests PRIVATE glm::glm)
 add_test(NAME CurvatureTests COMMAND CurvatureTests)
+
+add_executable(ObjTextTests "Tests/ObjTextTests.cpp" "ObjText.h")
+target_include_directories(ObjTextTests PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(ObjTextTests PRIVATE rapidobj::rapidobj)
+add_test(NAME ObjTextTests COMMAND ObjTextTests)
