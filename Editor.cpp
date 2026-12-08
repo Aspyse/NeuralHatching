@@ -1,10 +1,15 @@
 #include "Editor.h"
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include "Logging.h"
 
 
-bool Editor::Initialize()
+bool Editor::Initialize(const AutocaptureJob* job)
 {
+	if (job)
+		m_autocaptureJob = std::make_unique<AutocaptureJob>(*job);
+
 	// Window init
 	// fits a 1024x1024 (2x2 of 512) grid plus side panels and menu bar
 	const int SCREEN_WIDTH = 1920,
@@ -55,7 +60,8 @@ bool Editor::Initialize()
 	//m_model = std::make_unique<Model>();
 	//m_model->Load(m_viewport->GetDevice(), "bun_zipper.ply");
 	m_scene = std::make_unique<Scene>();
-	m_scene->LoadModel(m_viewport->GetDevice(), m_viewport->GetContext(), "bun_zipper.ply");
+	if (!m_autocaptureJob)
+		m_scene->LoadModel(m_viewport->GetDevice(), m_viewport->GetContext(), "bun_zipper.ply");
 
 	std::function<void()> synthesizeCallback;
 	synthesizeCallback = [this]() { this->m_isSynthesisScheduled = true; };
@@ -64,7 +70,7 @@ bool Editor::Initialize()
 	return true;
 }
 
-void Editor::Synthesize()
+void Editor::Synthesize(const std::wstring& outputRoot)
 {
 	float pitchMin = -75;
 	float pitchMax = 75;
@@ -72,9 +78,11 @@ void Editor::Synthesize()
 	int pitchInc = (pitchMax - pitchMin) / pitchSteps;
 	
 	int yawSteps = 120;
-	int inc = yawSteps * pitchSteps / 60;
 
-	m_camera->SetPosition(0.0f, 0.0f, -1.6f);
+	// golden ratio sequence spreads distances evenly over views and stays reproducible
+	const float goldenRatioFraction = 0.6180339887f;
+	const float logDistanceMin = std::log(CAPTURE_DISTANCE_MIN);
+	const float logDistanceMax = std::log(CAPTURE_DISTANCE_MAX);
 
 	Logging::DEBUG_LOG(L"AUTOCAPTURING DATA...");
 
@@ -84,15 +92,61 @@ void Editor::Synthesize()
 		float p = pitchMin + pitchInc * i;
 		for (int j = 0; j < yawSteps; j++)
 		{
-			Logging::DEBUG_BAR(i * yawSteps + j, yawSteps * pitchSteps);
+			int view = i * yawSteps + j;
+			Logging::DEBUG_BAR(view, yawSteps * pitchSteps);
 
 			float y = (360.0f / yawSteps) * j - 180.0f;
+			float sequence = std::fmod(0.5f + view * goldenRatioFraction, 1.0f);
+			float distance = std::exp(logDistanceMin + sequence * (logDistanceMax - logDistanceMin));
 
+			m_camera->SetPosition(0.0f, 0.0f, -distance);
 			m_camera->SetRotation(p, y, 0);
 			m_camera->Orbit(0, 0);
 			Frame();
-			m_viewport->CaptureDatapoint(m_scene->GetModels().begin()->second->GetName());
-			//m_viewport->CaptureDatapoint(L""); // TODO: set a name
+			m_viewport->CaptureDatapoint(m_scene->GetModels().begin()->second->GetName(), outputRoot);
+		}
+	}
+}
+
+void Editor::RunAutocaptureJob()
+{
+	std::vector<std::filesystem::path> modelPaths;
+	if (m_autocaptureJob->models.empty()) {
+		for (const auto& entry : std::filesystem::directory_iterator(m_autocaptureJob->modelDir)) {
+			std::wstring ext = entry.path().extension().wstring();
+			std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
+			if (entry.is_regular_file() && (ext == L".obj" || ext == L".ply" || ext == L".glb"))
+				modelPaths.push_back(entry.path());
+		}
+		std::sort(modelPaths.begin(), modelPaths.end());
+	}
+	else {
+		for (const auto& name : m_autocaptureJob->models)
+			modelPaths.push_back(m_autocaptureJob->modelDir / name);
+	}
+
+	for (const auto& modelPath : modelPaths)
+	{
+		std::vector<uint64_t> loaded;
+		for (const auto& [uid, model] : m_scene->GetModels())
+			loaded.push_back(uid);
+		for (uint64_t uid : loaded)
+			m_scene->DeleteModel(uid);
+
+		std::filesystem::path absolutePath = std::filesystem::absolute(modelPath);
+		if (!std::filesystem::exists(absolutePath)) {
+			Logging::DEBUG_LOG(L"MISSING MODEL ", absolutePath.wstring());
+			continue;
+		}
+
+		m_scene->LoadModel(m_viewport->GetDevice(), m_viewport->GetContext(), absolutePath.string().c_str());
+		Synthesize(m_autocaptureJob->outputDir.wstring());
+
+		MSG msg;
+		while (::PeekMessage(&msg, nullptr, 0U, 0U, PM_REMOVE))
+		{
+			::TranslateMessage(&msg);
+			::DispatchMessage(&msg);
 		}
 	}
 }
@@ -106,6 +160,12 @@ void Editor::Shutdown() const
 void Editor::Run()
 {
 	bool done = false, result;
+
+	if (m_autocaptureJob)
+	{
+		RunAutocaptureJob();
+		return;
+	}
 
 	while (!done)
 	{

@@ -235,9 +235,9 @@ const D3D11_VIEWPORT& Viewport::GetViewRect(int cellIndex) const
 	return m_views[cellIndex].rect;
 }
 
-void Viewport::CaptureDatapoint(std::wstring prefix)
+void Viewport::CaptureDatapoint(std::wstring prefix, std::wstring root)
 {
-	m_pipeline->CaptureDatapoint(m_deviceContext.Get(), prefix);
+	m_pipeline->CaptureDatapoint(m_deviceContext.Get(), prefix, root);
 }
 
 // ETC

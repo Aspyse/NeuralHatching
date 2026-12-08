@@ -9,10 +9,9 @@
 #include <string>
 #include <wrl/client.h>
 #include <vector>
+#include "Curvature.h"
 
 using Microsoft::WRL::ComPtr;
-
-struct CurvatureInfo;
 
 class Model
 {
@@ -21,28 +20,12 @@ private:
 	{
 		glm::vec3 position;
 		glm::vec2 uv;
-		glm::vec3 crossAngle;
-		glm::vec3 crossAngle2;
+		// curvature tensor split into (xx yy zz) and (xy xz yz), interpolated by the geometry shader
+		glm::vec3 curvatureDiagonal;
+		glm::vec3 curvatureOffDiagonal;
 		float reliability;
 		glm::vec3 normal;
 		//glm::vec4 tangent;
-	};
-
-	// TODO: strange, consider refactoring
-	struct CurvatureInfo
-	{
-		bool reliable = false;
-		//glm::vec3 hatchDir = glm::vec3(0.0f);
-		float kappa1;        // Maximum principal curvature
-		float kappa2;        // Minimum principal curvature
-		float theta = 0;
-
-		// Curvature directions (3D)
-		glm::vec3 dir1;
-		glm::vec3 dir2;
-
-		glm::vec3 tangent_u; // Reference tangent direction for angle measurement
-		glm::vec3 tangent_v; // Perpendicular tangent direction
 	};
 
 public:
@@ -56,8 +39,6 @@ public:
 		ComPtr<ID3D11ShaderResourceView> albedoTexture;
 		ComPtr<ID3D11ShaderResourceView> roughnessTexture;
 	};
-
-	friend class Curvature;
 
 	Model();
 	~Model();

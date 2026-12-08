@@ -18,12 +18,16 @@ Texture2D albedoTexture : register(t0);
 Texture2D roughnessTexture : register(t1);
 SamplerState materialSampler : register(s0);
 
+// per pixel confidence is gap / (gap + CONFIDENCE_HALF_GAP) with gap = |k1 - k2| in world units
+static const float CONFIDENCE_HALF_GAP = 2.0f;
+static const float DEGENERATE_GAP = 1e-6f;
+
 struct VertexInputType
 {
     float3 position : POSITION;
     float2 uv : TEXCOORD0;
-    float3 hatch : TEXCOORD1;
-    float3 hatch2 : TEXCOORD2;
+    float3 curvatureDiagonal : TEXCOORD1;
+    float3 curvatureOffDiagonal : TEXCOORD2;
     float reliable : TEXCOORD3;
     float3 normal : NORMAL;
 };
@@ -32,10 +36,8 @@ struct PixelInputType
 {
     float4 position : SV_POSITION;
     float2 uv : TEXCOORD0;
-    //nointerpolation float3 hatch : TEXCOORD1;
-    //nointerpolation float3 hatch2 : TEXCOORD2;
-    float3 hatch : TEXCOORD1;
-    float3 hatch2 : TEXCOORD2;
+    float3 curvatureDiagonal : TEXCOORD1;
+    float3 curvatureOffDiagonal : TEXCOORD2;
     nointerpolation float reliable : TEXCOORD3;
     float3 normal : NORMAL;
 };
@@ -51,26 +53,12 @@ PixelInputType GeometryVertexShader(VertexInputType input)
     output.position = mul(output.position, projectionMatrix);
 
     output.uv = input.uv;
+    output.normal = normalize(input.normal);
 
-    float3 N = normalize(input.normal);
-    
-    output.normal = N;
-    
-    // output cross field
-    
-    float3 objHatch = input.hatch;
-    float3 objHatch2 = input.hatch2;
-    
-    float3 referenceRight = float3(1.0f, 0.0f, 0.0f);
-    
-    if (dot(objHatch, referenceRight) < 0.0f)
-        objHatch = -objHatch;
-    if (dot(objHatch2, referenceRight) < 0.0f)
-        objHatch2 = -objHatch2;
-    
-    output.hatch = normalize(objHatch);
-    output.hatch2 = normalize(objHatch2);
-    
+    // the tensor is sign free in the principal directions so blending it never cancels v against -v
+    output.curvatureDiagonal = input.curvatureDiagonal;
+    output.curvatureOffDiagonal = input.curvatureOffDiagonal;
+
     output.reliable = input.reliable;
     
     return output;
@@ -84,7 +72,58 @@ struct PixelOutputType
     float reliable : SV_Target3;
     float4 albedo : SV_Target4;
     float roughness : SV_Target5;
+    float4 confidence : SV_Target6;
 };
+
+struct PrincipalDirections
+{
+    float3 major;
+    float3 minor;
+    float gap;
+};
+
+// Eigen decomposition of the tensor restricted to the tangent plane of n, all in object space
+PrincipalDirections ExtractPrincipalDirections(float3 diagonal, float3 offDiagonal, float3 n)
+{
+    float3x3 tensor = float3x3(
+        diagonal.x, offDiagonal.x, offDiagonal.y,
+        offDiagonal.x, diagonal.y, offDiagonal.z,
+        offDiagonal.y, offDiagonal.z, diagonal.z);
+
+    float3 axis = abs(n.x) < 0.9f ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, 1.0f, 0.0f);
+    float3 t = normalize(cross(n, axis));
+    float3 b = cross(n, t);
+
+    float3 Tt = mul(tensor, t);
+    float3 Tb = mul(tensor, b);
+    float m00 = dot(t, Tt);
+    float m01 = dot(t, Tb);
+    float m11 = dot(b, Tb);
+
+    float halfTrace = 0.5f * (m00 + m11);
+    float gap = sqrt((m00 - m11) * (m00 - m11) + 4.0f * m01 * m01);
+    float angle = gap > DEGENERATE_GAP ? 0.5f * atan2(2.0f * m01, m00 - m11) : 0.0f;
+
+    // first direction has the larger eigenvalue, swap so major has the larger magnitude
+    float3 first = cos(angle) * t + sin(angle) * b;
+    float3 second = cross(n, first);
+    bool firstIsMajor = abs(halfTrace + 0.5f * gap) >= abs(halfTrace - 0.5f * gap);
+
+    PrincipalDirections result;
+    result.major = firstIsMajor ? first : second;
+    result.minor = firstIsMajor ? second : first;
+    result.gap = gap;
+    return result;
+}
+
+// directions are sign free so pick the one pointing right in view space for readable images
+float3 EncodeViewDirection(float3 objectDirection, float3x3 worldView)
+{
+    float3 viewDirection = normalize(mul(objectDirection, worldView));
+    if (viewDirection.x < 0.0f)
+        viewDirection = -viewDirection;
+    return viewDirection * 0.5f + 0.5f;
+}
 
 PixelOutputType GeometryPixelShader(PixelInputType input) : SV_TARGET
 {
@@ -92,44 +131,28 @@ PixelOutputType GeometryPixelShader(PixelInputType input) : SV_TARGET
     
     float3x3 worldView = (float3x3) mul(worldMatrix, viewMatrix);
 
-    float3 normal = normalize(input.normal);
-    //normal = mul((float3x3) worldView, normal);
-    normal = mul(normal, worldView);
-    normal = normalize(normal);
+    float3 objectNormal = normalize(input.normal);
+    float3 normal = normalize(mul(objectNormal, worldView));
     normal = normal * 0.5f + 0.5f;
-    
-    /*
-    float3 objHatch = input.hatch;
-    float3 objHatch2 = input.hatch2;
-    
-    float3 referenceRight = float3(1.0f, 0.0f, 0.0f);
-    
-    if (dot(objHatch, referenceRight) < 0.0f)
-        objHatch = -objHatch;
-    if (dot(objHatch2, referenceRight) < 0.0f)
-        objHatch2 = -objHatch2;
-    */
-    
-    float3 hatch = normalize(mul(input.hatch, worldView));
-    float3 hatch2 = normalize(mul(input.hatch2, worldView));
 
-    hatch = hatch * 0.5f + 0.5f;
-    hatch2 = hatch2 * 0.5f + 0.5f;
-    
+    PrincipalDirections principal = ExtractPrincipalDirections(input.curvatureDiagonal, input.curvatureOffDiagonal, objectNormal);
+    float confidence = principal.gap / (principal.gap + CONFIDENCE_HALF_GAP);
+
     float4 materialAlbedo = albedo;
     if (hasAlbedoTexture) {
         materialAlbedo = albedoTexture.Sample(materialSampler, input.uv) * albedo;
     }
 
     output.normal = normal;
-    output.hatch = hatch;
-    output.hatch2 = hatch2;
+    output.hatch = EncodeViewDirection(principal.major, worldView);
+    output.hatch2 = EncodeViewDirection(principal.minor, worldView);
     output.reliable = input.reliable;
     output.albedo = materialAlbedo;
     float rough = roughness;
     if (hasRoughnessTexture)
         rough = roughnessTexture.Sample(materialSampler, input.uv).g * roughness;
     output.roughness = rough;
+    output.confidence = float4(confidence, confidence, confidence, 1.0f);
 
     return output;
 }

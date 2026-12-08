@@ -24,11 +24,11 @@ void Model::Initialize(uint64_t uid)
 
 bool Model::Load(ID3D11Device* device, ID3D11DeviceContext* deviceContext, const char* filename)
 {
-	std::string fullFilename = std::string("Models/") + filename;
-
-	m_name = std::wstring(filename, filename + strlen(filename));
-
+	// relative names resolve under Models, absolute paths are used as is
 	std::filesystem::path p(filename);
+	std::string fullFilename = p.is_absolute() ? p.string() : std::string("Models/") + filename;
+
+	m_name = p.filename().wstring();
 	std::string ext = p.extension().string();
 	
 	if (ext == ".ply" || ext == ".PLY") {
@@ -524,22 +524,17 @@ void Model::CalculateNormals()
 
 void Model::CalculateCrossField()
 {
-	// Initialize all cross angles to zero
-	/*
+	std::vector<glm::vec3> positions(m_vertexCount);
 	for (uint32_t i = 0; i < m_vertexCount; ++i)
-		m_vertices[i].crossAngle = 0.66f;
-	*/
+		positions[i] = m_vertices[i].position;
 
-	// TODO: check if idiomatic
-	Curvature* c = new Curvature();
-	c->InitializeField(*this, m_scale.x);
+	m_curvatures = Curvature::Compute(positions, m_indices, m_scale.x);
 
 	for (uint32_t i = 0; i < m_vertexCount; ++i) {
-		//m_vertices[i].crossAngle.x = m_curvatures[i].theta;
-		m_vertices[i].reliability = m_curvatures[i].reliable;
-		//m_vertices[i].reliability = m_curvatures[i].theta;
-		m_vertices[i].crossAngle = m_curvatures[i].dir1;
-		m_vertices[i].crossAngle2 = m_curvatures[i].dir2;
+		glm::mat3 tensor = Curvature::Tensor(m_curvatures[i]);
+		m_vertices[i].reliability = m_curvatures[i].reliable ? 1.0f : 0.0f;
+		m_vertices[i].curvatureDiagonal = glm::vec3(tensor[0][0], tensor[1][1], tensor[2][2]);
+		m_vertices[i].curvatureOffDiagonal = glm::vec3(tensor[1][0], tensor[2][0], tensor[2][1]);
 	}
 }
 

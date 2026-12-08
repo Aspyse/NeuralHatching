@@ -115,7 +115,7 @@ public:
 	float GetPerpendicularHatchToneThreshold() const;
 	void SetPerpendicularHatchToneThreshold(float threshold);
 
-	void CaptureDatapoint(std::wstring = L"");
+	void CaptureDatapoint(std::wstring prefix = L"", std::wstring root = L"data");
 
 private:
 	bool InitializeDeviceD3D(HWND hWnd);

@@ -119,7 +119,7 @@ public:
 	float GetPerpendicularHatchToneThreshold() const { return m_perpendicularHatchToneThreshold; }
 	void SetPerpendicularHatchToneThreshold(float threshold);
 
-	void CaptureDatapoint(ID3D11DeviceContext* deviceContext, std::wstring prefix = L"");
+	void CaptureDatapoint(ID3D11DeviceContext* deviceContext, std::wstring prefix = L"", std::wstring root = L"data");
 
 private:
 	bool CreateRenderTarget(ID3D11Device* device, ID3D11RenderTargetView** rtv, ID3D11ShaderResourceView** srv, int textureWidth, int textureHeight);
@@ -169,8 +169,8 @@ private:
 	ComPtr<ID3D11SamplerState> m_sampler, m_materialSampler;
 	ComPtr<ID3D11BlendState> m_alphaBlendState;
 
-	ComPtr<ID3D11RenderTargetView> m_normalRTV, m_hatchRTV, m_hatch2RTV, m_matcapRTV, m_outRTV, m_depthPassthruRTV, m_reliabilityRTV, m_albedoRTV, m_roughnessRTV, m_curvatureRTV, m_edgeRTV, m_flatCompositeRTV, m_flatComposite2RTV, m_flatCompositeCurvatureRTV, m_flatToneCompositeRTV;
-	ComPtr<ID3D11ShaderResourceView> m_normalSRV, m_hatchSRV,m_hatch2SRV, m_depthSRV, m_matcapSRV, m_depthPassthruSRV, m_reliabilitySRV, m_albedoSRV, m_roughnessSRV, m_curvatureSRV, m_edgeSRV, m_flatCompositeSRV, m_flatComposite2SRV, m_flatCompositeCurvatureSRV, m_flatToneCompositeSRV;
+	ComPtr<ID3D11RenderTargetView> m_normalRTV, m_hatchRTV, m_hatch2RTV, m_matcapRTV, m_outRTV, m_depthPassthruRTV, m_reliabilityRTV, m_confidenceRTV, m_albedoRTV, m_roughnessRTV, m_curvatureRTV, m_edgeRTV, m_flatCompositeRTV, m_flatComposite2RTV, m_flatCompositeCurvatureRTV, m_flatToneCompositeRTV;
+	ComPtr<ID3D11ShaderResourceView> m_normalSRV, m_hatchSRV,m_hatch2SRV, m_depthSRV, m_matcapSRV, m_depthPassthruSRV, m_reliabilitySRV, m_confidenceSRV, m_albedoSRV, m_roughnessSRV, m_curvatureSRV, m_edgeSRV, m_flatCompositeSRV, m_flatComposite2SRV, m_flatCompositeCurvatureSRV, m_flatToneCompositeSRV;
 	ComPtr<ID3D11DepthStencilView> m_depthSV;
 
 	ComPtr<ID3D11RenderTargetView> m_hatchLinesRTV, m_hatch2LinesRTV, m_curvatureLinesRTV, m_curvaturePerpendicularLinesRTV;

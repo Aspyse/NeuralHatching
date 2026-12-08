@@ -17,6 +17,7 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 	result = CreateRenderTarget(device, m_hatchRTV.GetAddressOf(), m_hatchSRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_hatch2RTV.GetAddressOf(), m_hatch2SRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_reliabilityRTV.GetAddressOf(), m_reliabilitySRV.GetAddressOf(), textureWidth, textureHeight);
+	result = CreateRenderTarget(device, m_confidenceRTV.GetAddressOf(), m_confidenceSRV.GetAddressOf(), textureWidth, textureHeight);
 
 	result = CreateRenderTarget(device, m_matcapRTV.GetAddressOf(), m_matcapSRV.GetAddressOf(), textureWidth, textureHeight);
 	result = CreateRenderTarget(device, m_curvatureRTV.GetAddressOf(), m_curvatureSRV.GetAddressOf(), textureWidth, textureHeight);
@@ -285,6 +286,7 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 		deviceContext->ClearRenderTargetView(m_curvatureRTV.Get(), CLEAR_COLOR);
 	deviceContext->ClearRenderTargetView(m_hatch2RTV.Get(), CLEAR_COLOR);
 	deviceContext->ClearRenderTargetView(m_reliabilityRTV.Get(), CLEAR_COLOR);
+	deviceContext->ClearRenderTargetView(m_confidenceRTV.Get(), CLEAR_COLOR);
 	deviceContext->ClearRenderTargetView(m_albedoRTV.Get(), CLEAR_COLOR);
 	deviceContext->ClearRenderTargetView(m_roughnessRTV.Get(), CLEAR_COLOR);
 
@@ -296,9 +298,10 @@ void Pipeline::RenderGeometryPass(ID3D11DeviceContext* deviceContext, Scene* sce
 		m_hatch2RTV.Get(),
 		m_reliabilityRTV.Get(),
 		m_albedoRTV.Get(),
-		m_roughnessRTV.Get()
+		m_roughnessRTV.Get(),
+		m_confidenceRTV.Get()
 	};
-	deviceContext->OMSetRenderTargets(6, gbufferRTVPtr, m_depthSV.Get());
+	deviceContext->OMSetRenderTargets(static_cast<UINT>(std::size(gbufferRTVPtr)), gbufferRTVPtr, m_depthSV.Get());
 	deviceContext->PSSetSamplers(0, 1, m_materialSampler.GetAddressOf());
 	for (auto& [id, model] : scene->GetModels()) {
 		SceneUpdate(deviceContext, model->GetWorldMatrix(), viewMatrix, projectionMatrix);
@@ -772,12 +775,11 @@ ID3D11ShaderResourceView* Pipeline::GetSRVForShadingMode(int shadingMode)
 #include <string>
 #include <wincodec.h>
 #include "ScreenGrab.h"
+#include "Logging.h"
 
-void Pipeline::CaptureDatapoint(ID3D11DeviceContext* deviceContext, std::wstring prefix)
+void Pipeline::CaptureDatapoint(ID3D11DeviceContext* deviceContext, std::wstring prefix, std::wstring root)
 {
-	std::filesystem::path dir = L"data";
-	std::filesystem::create_directories(dir);
-	dir = (dir / prefix);
+	std::filesystem::path dir = std::filesystem::path(root) / prefix;
 	std::filesystem::create_directories(dir);
 
 	int max = 0;
@@ -785,62 +787,27 @@ void Pipeline::CaptureDatapoint(ID3D11DeviceContext* deviceContext, std::wstring
 		if (int n; sscanf_s(p.path().filename().string().c_str(), "%d_", &n) == 1)
 			max = std::max(max, n);
 
-	ID3D11ShaderResourceView* srv = m_normalSRV.Get();
-	ComPtr<ID3D11Resource> res;
-	srv->GetResource(&res);
-	HRESULT hr = DirectX::SaveWICTextureToFile(
-		deviceContext,
-		res.Get(),
-		GUID_ContainerFormatPng,
-		(dir / (std::to_wstring(max + 1) + L"_normal.png")).c_str()
-	);
+	const std::pair<ID3D11ShaderResourceView*, const wchar_t*> outputs[] = {
+		{ m_normalSRV.Get(), L"_normal.png" },
+		{ m_matcapSRV.Get(), L"_matcap.png" },
+		{ m_hatchSRV.Get(), L"_hatchMax.png" },
+		{ m_hatch2SRV.Get(), L"_hatchMin.png" },
+		{ m_depthPassthruSRV.Get(), L"_depth.png" },
+		{ m_confidenceSRV.Get(), L"_confidence.png" },
+	};
 
-	srv = m_matcapSRV.Get();
-	srv->GetResource(&res);
-	hr = DirectX::SaveWICTextureToFile(
-		deviceContext,
-		res.Get(),
-		GUID_ContainerFormatPng,
-		(dir / (std::to_wstring(max + 1) + L"_matcap.png")).c_str()
-	);
-
-	srv = m_hatchSRV.Get();
-	srv->GetResource(&res);
-	hr = DirectX::SaveWICTextureToFile(
-		deviceContext,
-		res.Get(),
-		GUID_ContainerFormatPng,
-		(dir / (std::to_wstring(max + 1) + L"_hatchMax.png")).c_str()
-	);
-
-	srv = m_hatch2SRV.Get();
-	srv->GetResource(&res);
-	hr = DirectX::SaveWICTextureToFile(
-		deviceContext,
-		res.Get(),
-		GUID_ContainerFormatPng,
-		(dir / (std::to_wstring(max + 1) + L"_hatchMin.png")).c_str()
-	);
-
-	srv = m_depthPassthruSRV.Get();
-	srv->GetResource(&res);
-	hr = DirectX::SaveWICTextureToFile(
-		deviceContext,
-		res.Get(),
-		GUID_ContainerFormatPng,
-		(dir / (std::to_wstring(max + 1) + L"_depth.png")).c_str()
-	);
-
-	/*
-	srv = m_reliabilitySRV.Get();
-	srv->GetResource(&res);
-	hr = DirectX::SaveWICTextureToFile(
-		deviceContext,
-		res.Get(),
-		GUID_ContainerFormatPng,
-		(dir / (std::to_wstring(max + 1) + L"_reliable.png")).c_str()
-	);
-	*/
+	for (const auto& [srv, suffix] : outputs) {
+		ComPtr<ID3D11Resource> res;
+		srv->GetResource(&res);
+		HRESULT hr = DirectX::SaveWICTextureToFile(
+			deviceContext,
+			res.Get(),
+			GUID_ContainerFormatPng,
+			(dir / (std::to_wstring(max + 1) + suffix)).c_str()
+		);
+		if (FAILED(hr))
+			Logging::DEBUG_LOG(L"FAILED TO SAVE ", suffix, L": ", static_cast<long>(hr));
+	}
 }
 
 void Pipeline::Unbind(ID3D11DeviceContext* deviceContext)

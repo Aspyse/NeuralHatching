@@ -185,4 +185,13 @@ target_compile_definitions(NeuralHatching PRIVATE UNICODE _UNICODE)
 
 set_target_properties(NeuralHatching PROPERTIES WIN32_EXECUTABLE TRUE)
 
-# TODO: Add tests and install targets if needed.
+# Curvature unit tests, run with ctest
+enable_testing()
+add_executable(CurvatureTests "Tests/CurvatureTests.cpp" "Curvature.cpp")
+target_include_directories(CurvatureTests PRIVATE
+	"${CMAKE_SOURCE_DIR}"
+	"${CMAKE_SOURCE_DIR}/include"
+	"${CMAKE_SOURCE_DIR}/include/eigen"
+)
+target_link_libraries(CurvatureTests PRIVATE glm::glm)
+add_test(NAME CurvatureTests COMMAND CurvatureTests)

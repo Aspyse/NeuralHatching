@@ -1,296 +1,253 @@
 #include "Curvature.h"
-#include <glm/gtc/constants.hpp>
-#include <vector>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <unordered_map>
+#include <Eigen/Dense>
 
 #include "Logging.h"
 
-void Curvature::InitializeField(Model& model, float scale)
+namespace
 {
-	CURVATURE_THRESHOLD *= scale; // TODO: better heuristic
-	
-	std::vector<CurvatureInfo> curvatures;
-	curvatures.reserve(model.m_vertexCount);
+	struct PositionKey
+	{
+		uint32_t x, y, z;
+		bool operator==(const PositionKey& other) const { return x == other.x && y == other.y && z == other.z; }
+	};
 
-
-	BuildOneRings(model.m_indices);
-
-	Logging::DEBUG_LOG(L"CALCULATING CURVATURE INFO...");
-	Logging::DEBUG_START();
-	int inc = model.m_vertexCount/60;
-	for (uint32_t v = 0; v < model.m_vertexCount; v++) {
-		// debug
-		Logging::DEBUG_BAR(v, model.m_vertexCount);
-
-		curvatures.push_back(SolveCurvature(v, model.m_vertices, model.m_indices));
-	}
-
-	model.m_curvatures = curvatures; // TODO: consider if proper return is better
-}
-
-void Curvature::BuildOneRings(const std::vector<uint32_t>& indices) {
-	Logging::DEBUG_LOG(L"PRECALCULATING ONE-RINGS...");
-	Logging::DEBUG_START();
-	
-	m_oneRings.clear();
-
-	// Build adjacency
-	std::unordered_map<uint32_t, std::unordered_set<uint32_t>> neighbors;
-	std::unordered_map<uint32_t, std::unordered_map<uint32_t, std::vector<uint32_t>>> adjForCenter;
-
-	for (size_t i = 0; i < indices.size(); i += 3) {
-		Logging::DEBUG_BAR(i/3, indices.size()/3);
-
-		uint32_t v0 = indices[i];
-		uint32_t v1 = indices[i + 1];
-		uint32_t v2 = indices[i + 2];
-
-		// for center v0: neighbors are v1,v2; record opposites
-		neighbors[v0].insert(v1); neighbors[v0].insert(v2);
-		adjForCenter[v0][v1].push_back(v2);
-		adjForCenter[v0][v2].push_back(v1);
-
-		// for center v1
-		neighbors[v1].insert(v0); neighbors[v1].insert(v2);
-		adjForCenter[v1][v0].push_back(v2);
-		adjForCenter[v1][v2].push_back(v0);
-
-		// for center v2
-		neighbors[v2].insert(v0); neighbors[v2].insert(v1);
-		adjForCenter[v2][v0].push_back(v1);
-		adjForCenter[v2][v1].push_back(v0);
-	}
-
-	// Order each one-ring
-	Logging::DEBUG_LOG(L"ORDERING ONE-RINGS...");
-	size_t ctr = 0;
-	Logging::DEBUG_START();
-	for (const auto& [vertex, neighs] : neighbors) {
-		Logging::DEBUG_BAR(ctr, neighbors.size());
-		ctr++;
-		m_oneRings[vertex] = OrderOneRing(vertex, neighs, adjForCenter[vertex]);
-	}
-}
-
-std::vector<uint32_t> Curvature::OrderOneRing(
-	uint32_t center,
-	const std::unordered_set<uint32_t>& neighbors,
-	const std::unordered_map<uint32_t, std::vector<uint32_t>>& adjacency)
-{
-	// TODO: non-manifold check
-	if (neighbors.size() < 3)
-		return std::vector<uint32_t>(neighbors.begin(), neighbors.end());
-
-	// pick a start: prefer a boundary neighbor (opposite list size == 1) else arbitrary
-	uint32_t start = *neighbors.begin();
-	for (uint32_t n : neighbors) {
-		auto it = adjacency.find(n);
-		if (it != adjacency.end() && it->second.size() == 1) {
-			start = n;
-			break;
+	struct PositionKeyHash
+	{
+		size_t operator()(const PositionKey& key) const
+		{
+			size_t h = key.x;
+			h = h * 0x9E3779B97F4A7C15ull ^ key.y;
+			h = h * 0x9E3779B97F4A7C15ull ^ key.z;
+			return h;
 		}
+	};
+
+	uint32_t FloatBits(float value)
+	{
+		// adding zero folds -0 into +0 so both weld together
+		value += 0.0f;
+		uint32_t bits = 0;
+		std::memcpy(&bits, &value, sizeof(bits));
+		return bits;
 	}
 
-	// Simple walk — identical idea to your old loop but using per-center adjacency
-	std::vector<uint32_t> ordered;
-	ordered.reserve(neighbors.size());
-	uint32_t prev = UINT32_MAX;      // sentinel that won't match a valid index
-	uint32_t curr = start;
+	// Maps every vertex to the first vertex at the same position so seam splits share one neighbourhood
+	std::vector<uint32_t> WeldByPosition(const std::vector<glm::vec3>& positions)
+	{
+		std::unordered_map<PositionKey, uint32_t, PositionKeyHash> firstAt;
+		firstAt.reserve(positions.size());
+		std::vector<uint32_t> weld(positions.size());
+		for (uint32_t i = 0; i < positions.size(); i++) {
+			PositionKey key{ FloatBits(positions[i].x), FloatBits(positions[i].y), FloatBits(positions[i].z) };
+			weld[i] = firstAt.try_emplace(key, i).first->second;
+		}
+		return weld;
+	}
 
-	while (ordered.size() < neighbors.size()) {
-		ordered.push_back(curr);
+	struct WeldedMesh
+	{
+		std::vector<std::vector<uint32_t>> neighbors;
+		std::vector<glm::dvec3> areaNormals;
+	};
 
-		// find next among adjacencyListForCenter[curr] that is a neighbor and != prev
-		uint32_t next = UINT32_MAX;
-		auto it = adjacency.find(curr);
-		if (it != adjacency.end()) {
-			for (uint32_t adj : it->second) {
-				if (adj == prev) continue;
-				// ensure adj is actually a neighbor of the center (sanity)
-				if (neighbors.find(adj) == neighbors.end()) continue;
-				next = adj;
+	WeldedMesh BuildWeldedMesh(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices, const std::vector<uint32_t>& weld)
+	{
+		WeldedMesh mesh;
+		mesh.neighbors.resize(positions.size());
+		mesh.areaNormals.assign(positions.size(), glm::dvec3(0.0));
+
+		for (size_t f = 0; f + 2 < indices.size(); f += 3) {
+			uint32_t a = weld[indices[f]], b = weld[indices[f + 1]], c = weld[indices[f + 2]];
+			if (a == b || b == c || a == c)
+				continue;
+
+			glm::dvec3 pa = positions[a], pb = positions[b], pc = positions[c];
+			glm::dvec3 faceNormal = glm::cross(pb - pa, pc - pa);
+			mesh.areaNormals[a] += faceNormal;
+			mesh.areaNormals[b] += faceNormal;
+			mesh.areaNormals[c] += faceNormal;
+
+			mesh.neighbors[a].push_back(b);
+			mesh.neighbors[a].push_back(c);
+			mesh.neighbors[b].push_back(a);
+			mesh.neighbors[b].push_back(c);
+			mesh.neighbors[c].push_back(a);
+			mesh.neighbors[c].push_back(b);
+		}
+
+		for (auto& list : mesh.neighbors) {
+			std::sort(list.begin(), list.end());
+			list.erase(std::unique(list.begin(), list.end()), list.end());
+		}
+		return mesh;
+	}
+
+	// Breadth first rings around center, at least two rings and more until MIN_FIT_POINTS or MAX_RINGS
+	void GatherNeighborhood(uint32_t center, const WeldedMesh& mesh, std::vector<uint32_t>& out, std::unordered_map<uint32_t, int>& visited)
+	{
+		out.clear();
+		visited.clear();
+		visited[center] = 0;
+		std::vector<uint32_t> frontier{ center };
+
+		for (int ring = 1; ring <= Curvature::MAX_RINGS; ring++) {
+			std::vector<uint32_t> next;
+			for (uint32_t v : frontier)
+				for (uint32_t n : mesh.neighbors[v])
+					if (visited.try_emplace(n, ring).second)
+						next.push_back(n);
+
+			out.insert(out.end(), next.begin(), next.end());
+			frontier.swap(next);
+			if (frontier.empty() || (ring >= 2 && out.size() >= Curvature::MIN_FIT_POINTS))
 				break;
+		}
+	}
+
+	glm::dvec3 AnyPerpendicular(const glm::dvec3& n)
+	{
+		glm::dvec3 axis = std::abs(n.x) < 0.9 ? glm::dvec3(1, 0, 0) : glm::dvec3(0, 1, 0);
+		return glm::normalize(glm::cross(n, axis));
+	}
+
+	struct QuadricFit
+	{
+		double kappaMajor = 0.0;
+		double kappaMinor = 0.0;
+		glm::dvec3 dirMajor = glm::dvec3(0.0);
+		glm::dvec3 dirMinor = glm::dvec3(0.0);
+	};
+
+	// Least squares height field z = a x^2 + b xy + c y^2 + d x + e y in the vertex frame
+	// Principal curvatures come from the fitted surface at the vertex itself
+	bool FitQuadric(const glm::dvec3& origin, const glm::dvec3& normal, const std::vector<glm::vec3>& positions,
+		const std::vector<uint32_t>& neighborhood, QuadricFit& fit)
+	{
+		const glm::dvec3 u = AnyPerpendicular(normal);
+		const glm::dvec3 v = glm::cross(normal, u);
+
+		const int count = static_cast<int>(neighborhood.size());
+		double meanSquared = 0.0;
+		for (uint32_t i : neighborhood) {
+			glm::dvec3 d = glm::dvec3(positions[i]) - origin;
+			meanSquared += glm::dot(d, d);
+		}
+		// fit in units of the neighbourhood radius to keep the system well conditioned
+		const double h = std::sqrt(meanSquared / count);
+		if (!(h > 0.0))
+			return false;
+
+		const bool withSlope = count >= 5;
+		const int unknowns = withSlope ? 5 : 3;
+		Eigen::MatrixXd A(count, unknowns);
+		Eigen::VectorXd z(count);
+		for (int r = 0; r < count; r++) {
+			glm::dvec3 d = (glm::dvec3(positions[neighborhood[r]]) - origin) / h;
+			double x = glm::dot(d, u), y = glm::dot(d, v);
+			A(r, 0) = x * x;
+			A(r, 1) = x * y;
+			A(r, 2) = y * y;
+			if (withSlope) {
+				A(r, 3) = x;
+				A(r, 4) = y;
 			}
+			z(r) = glm::dot(d, normal);
 		}
 
-		// couldn't find next -> boundary or non-manifold; stop walk
-		if (next == UINT32_MAX) break;
+		Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(A);
+		if (qr.rank() < unknowns)
+			return false;
+		Eigen::VectorXd c = qr.solve(z);
+		if (!c.allFinite())
+			return false;
 
-		// if we've closed the loop, stop (don't duplicate start)
-		if (next == start) break;
+		const double fx = withSlope ? c(3) : 0.0;
+		const double fy = withSlope ? c(4) : 0.0;
+		const double w = std::sqrt(1.0 + fx * fx + fy * fy);
 
-		prev = curr;
-		curr = next;
+		Eigen::Matrix2d first;
+		first << 1.0 + fx * fx, fx * fy,
+			fx * fy, 1.0 + fy * fy;
+		Eigen::Matrix2d second;
+		second << 2.0 * c(0) / w, c(1) / w,
+			c(1) / w, 2.0 * c(2) / w;
+
+		Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::Matrix2d> solver(second, first);
+		if (solver.info() != Eigen::Success)
+			return false;
+
+		const glm::dvec3 tangentX = u + fx * normal;
+		const glm::dvec3 tangentY = v + fy * normal;
+		auto toObjectSpace = [&](int column) {
+			Eigen::Vector2d e = solver.eigenvectors().col(column);
+			return glm::normalize(e(0) * tangentX + e(1) * tangentY);
+		};
+
+		// eigenvalues come out ascending, major is the one with the larger magnitude
+		const int major = std::abs(solver.eigenvalues()(1)) >= std::abs(solver.eigenvalues()(0)) ? 1 : 0;
+		fit.kappaMajor = solver.eigenvalues()(major) / h;
+		fit.kappaMinor = solver.eigenvalues()(1 - major) / h;
+		fit.dirMajor = toObjectSpace(major);
+		fit.dirMinor = toObjectSpace(1 - major);
+
+		auto finite = [](const glm::dvec3& d) { return std::isfinite(d.x) && std::isfinite(d.y) && std::isfinite(d.z); };
+		return std::isfinite(fit.kappaMajor) && std::isfinite(fit.kappaMinor) && finite(fit.dirMajor) && finite(fit.dirMinor);
 	}
-
-	return ordered;
 }
 
-const std::vector<uint32_t>& Curvature::GetOneRing(uint32_t vertexIndex) const {
-	static std::vector<uint32_t> empty;
-	auto it = m_oneRings.find(vertexIndex);
-	return (it != m_oneRings.end()) ? it->second : empty;
-}
-
-
-
-
-// Find the principal direction/hatch angle at a given vertex
-// Maximum and minimum curvatures are assumed to be perpendicular, thus equivalent
-Model::CurvatureInfo Curvature::SolveCurvature(uint32_t currentVertex, const std::vector<Vertex> &vertices, const std::vector<uint32_t> &indices)
+std::vector<CurvatureInfo> Curvature::Compute(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices, float worldScale)
 {
-	CurvatureInfo result;
-	
-	//std::vector<uint32_t> oneRing = FindOneRing(currentVertex, indices);
-	std::vector<uint32_t> oneRing = GetOneRing(currentVertex);
-	int k = oneRing.size();
+	std::vector<CurvatureInfo> curvatures(positions.size());
+	if (positions.empty() || !(worldScale > 0.0f))
+		return curvatures;
 
-	// TODO: non-manifold check
+	const std::vector<uint32_t> weld = WeldByPosition(positions);
+	const WeldedMesh mesh = BuildWeldedMesh(positions, indices, weld);
 
-	glm::vec3 a0 = CalculateControlPointLimit(currentVertex, vertices, oneRing);
+	Logging::DEBUG_LOG(L"FITTING CURVATURE...");
+	Logging::DEBUG_START();
 
-	// Hertzmann and Zorin Appendix A
-	glm::vec3 sum_pi(0.0f);
-	glm::vec3 a11(0.0f), a12(0.0f), a21(0.0f), a22(0.0f);
+	std::vector<uint32_t> neighborhood;
+	std::unordered_map<uint32_t, int> visited;
+	for (uint32_t i = 0; i < positions.size(); i++) {
+		Logging::DEBUG_BAR(i, positions.size());
 
-	for (int i = 0; i < k; i++)
-	{
-		glm::vec3 pi = vertices[oneRing[i]].position;
-		float angle1 = 2.0f * glm::pi<float>() * i / k;
-		float angle2 = 4.0f * glm::pi<float>() * i / k;
+		// welded copies come later than their representative so it is already solved
+		if (weld[i] != i) {
+			curvatures[i] = curvatures[weld[i]];
+			continue;
+		}
 
-		float sin1 = std::sin(angle1);
-		float cos1 = std::cos(angle1);
-		float sin2 = std::sin(angle2);
-		float cos2 = std::cos(angle2);
+		// unsolved vertices stay unreliable with zero curvature
+		const double normalLength = glm::length(mesh.areaNormals[i]);
+		if (mesh.neighbors[i].size() < 3 || !(normalLength > 0.0))
+			continue;
 
-		sum_pi += pi;
-		a11 += pi * sin1;
-		a12 += pi * cos1;
-		a21 += pi * sin2;
-		a22 += pi * cos2;
+		GatherNeighborhood(i, mesh, neighborhood, visited);
+
+		QuadricFit fit;
+		const glm::dvec3 normal = mesh.areaNormals[i] / normalLength;
+		if (!FitQuadric(glm::dvec3(positions[i]), normal, positions, neighborhood, fit))
+			continue;
+
+		CurvatureInfo& info = curvatures[i];
+		info.kappa1 = static_cast<float>(fit.kappaMajor / worldScale);
+		info.kappa2 = static_cast<float>(fit.kappaMinor / worldScale);
+		info.dir1 = glm::vec3(fit.dirMajor);
+		info.dir2 = glm::vec3(fit.dirMinor);
+		info.reliable = std::abs(info.kappa1) >= CURVATURE_THRESHOLD &&
+			std::abs(info.kappa2) <= RELIABLE_RATIO * std::abs(info.kappa1);
 	}
 
-	// Scaling factors
-	float k_inv = 1.0f / k;
-	glm::vec3 a20 = -a0 + sum_pi * k_inv;
-	k_inv *= 2;
-	a11 *= k_inv;
-	a12 *= k_inv;
-	a21 *= k_inv;
-	a22 *= k_inv;
-
-	// Build local coordinate frame
-	// Fu = a11, Fv = a12 are tangent vectors
-	glm::vec3 Fu = a12;
-	glm::vec3 Fv = a11;
-	glm::vec3 n = glm::normalize(glm::cross(Fu, Fv));
-
-	// Create orthonormal tangent frame for angle encoding
-	glm::vec3 tangent_u = glm::normalize(Fu);
-	glm::vec3 tangent_v = glm::normalize(Fv - glm::dot(Fv, tangent_u) * tangent_u);
-
-	result.tangent_u = tangent_u;
-	result.tangent_v = tangent_v;
-
-	// Second derivatives
-	glm::vec3 Fuu = 2.0f * a20 + 2.0f * a22;  // Second derivative in u
-	glm::vec3 Fuv = 2.0f * a21;                // Mixed derivative
-	glm::vec3 Fvv = 2.0f * a20 - 2.0f * a22;  // Second derivative in v
-
-	// First fundamental form: E, F, G
-	float E = glm::dot(Fu, Fu);
-	float F = glm::dot(Fu, Fv);
-	float G = glm::dot(Fv, Fv);
-
-	// Second fundamental form: L, M, N
-	float L = glm::dot(Fuu, n);
-	float M = glm::dot(Fuv, n);
-	float N = glm::dot(Fvv, n);
-
-	//printf("Vertex %d: E=%.6f, F=%.6f, G=%.6f, L=%.6f, M=%.6f, N=%.6f\n", currentIndex, E, F, G, L, M, N);
-
-	// Build matrices for equation (2): First * Second
-	Eigen::Matrix2f first;
-	first << E, F,
-		F, G;
-
-	Eigen::Matrix2f second;
-	second << L, M,
-		M, N;
-
-	// Solve generalized eigenvalue problem: second * v = lambda * first * v
-	// Or equivalently: first^-1 * second * v = lambda * v
-	Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::Matrix2f> solver(second, first);
-
-	// Compute eigenvalues and eigenvectors
-	//Eigen::SelfAdjointEigenSolver<Eigen::Matrix2f> solver(A);
-
-	if (solver.info() != Eigen::Success) {
-		result.kappa1 = result.kappa2 = 0.0f;
-		result.dir1 = tangent_u;
-		result.dir2 = tangent_v;
-		result.theta = 0.0f;
-		return result;
-	}
-
-	// Principal curvatures (eigenvalues)
-	float kappa_a = solver.eigenvalues()(0);
-	float kappa_b = solver.eigenvalues()(1);
-
-	// Principal directions (eigenvectors in parameter space)
-	Eigen::Vector2f ev1 = solver.eigenvectors().col(0);
-	Eigen::Vector2f ev2 = solver.eigenvectors().col(1);
-
-	if (std::abs(kappa_a) > std::abs(kappa_b))
-	{
-		result.kappa1 = kappa_a; // Maximum
-		result.kappa2 = kappa_b; // Minimum
-		// Convert to 3D directions in tangent plane
-		result.dir1 = glm::normalize(ev1(0) * Fu + ev1(1) * Fv);
-		result.dir2 = glm::normalize(ev2(0) * Fu + ev2(1) * Fv);
-	}
-	else
-	{
-		result.kappa1 = kappa_b;
-		result.kappa2 = kappa_a;
-		result.dir1 = glm::normalize(ev2(0) * Fu + ev2(1) * Fv);
-		result.dir2 = glm::normalize(ev1(0) * Fu + ev1(1) * Fv);
-	}
-	// Encode primary direction as angle in tangent plane
-	// This is how the paper represents the cross field in Section 5
-	result.theta = directionToAngle(result.dir1, tangent_u, tangent_v);
-
-	result.reliable = (std::abs(result.kappa2 / result.kappa1) <= RELIABLE_THRESHOLD) && (std::abs(result.kappa1) >= CURVATURE_THRESHOLD);
-
-
-	return result;
+	return curvatures;
 }
 
-// Loop subdivision limit
-glm::vec3 Curvature::CalculateControlPointLimit(uint32_t currentIndex, const std::vector<Vertex>& vertices, const std::vector<uint32_t>& oneRing)
+glm::mat3 Curvature::Tensor(const CurvatureInfo& info)
 {
-	int k = oneRing.size();
-
-	// Loop subdivision weights
-	float beta;
-	if (k == 3)
-		beta = 3.0f / 16.0f;
-	else
-		beta = 3.0f / (8.0f * k);
-
-	glm::vec3 p0 = vertices[currentIndex].position;
-	glm::vec3 sum(0.0f);
-
-	for (uint32_t n : oneRing)
-		sum += vertices[n].position;
-	
-	return (1.0f - k * beta) * p0 + beta * sum;
-}
-
-// Project direction onto tangent plane basis
-float Curvature::directionToAngle(const glm::vec3& dir, const glm::vec3& tangent_u, const glm::vec3& tangent_v)
-{
-	float u = glm::dot(dir, tangent_u);
-	float v = glm::dot(dir, tangent_v);
-	return std::atan2(v, u);
+	return info.kappa1 * glm::outerProduct(info.dir1, info.dir1) + info.kappa2 * glm::outerProduct(info.dir2, info.dir2);
 }

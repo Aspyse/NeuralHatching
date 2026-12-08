@@ -1,37 +1,30 @@
 #pragma once
 
-#include <unordered_set>
-#include <unordered_map>
+#include <cstdint>
 #include <vector>
-#include <Eigen/Dense>
-#include <glm/glm.hpp> // TODO: trim
-#include "Model.h"
+#include <glm/glm.hpp>
+
+struct CurvatureInfo
+{
+	bool reliable = false;
+	// kappa1 has the larger magnitude, both in world units
+	float kappa1 = 0.0f;
+	float kappa2 = 0.0f;
+	glm::vec3 dir1 = glm::vec3(0.0f);
+	glm::vec3 dir2 = glm::vec3(0.0f);
+};
 
 class Curvature
 {
 public:
-	using CurvatureInfo = Model::CurvatureInfo;
-	using Vertex = Model::Vertex;
+	// worldScale converts object units to world units so thresholds and curvatures stay in world space
+	static std::vector<CurvatureInfo> Compute(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices, float worldScale);
 
-public:
-	void InitializeField(Model& model, float scale);
+	// k1 d1 d1^T + k2 d2 d2^T, sign free in the directions so it can be interpolated
+	static glm::mat3 Tensor(const CurvatureInfo& info);
 
-private:
-	const std::vector<uint32_t>& GetOneRing(uint32_t vertexIndex) const;
-	void BuildOneRings(const std::vector<uint32_t>& indices);
-	std::vector<uint32_t> OrderOneRing(uint32_t center, const std::unordered_set<uint32_t>& neighbors, const std::unordered_map<uint32_t, std::vector<uint32_t>>& adjacency);
-
-	CurvatureInfo SolveCurvature(uint32_t currentIndex, const std::vector<Vertex> &vertices, const std::vector<uint32_t> &indices);
-
-	glm::vec3 CalculateControlPointLimit(uint32_t currentIndex, const std::vector<Vertex>& vertices, const std::vector<uint32_t>& oneRing);
-
-
-	// Helpers
-	float directionToAngle(const glm::vec3& dir, const glm::vec3& tangent_u, const glm::vec3& tangent_v);
-
-public:
-	const float RELIABLE_THRESHOLD = 0.6; //TODO: needs more testing
-	float CURVATURE_THRESHOLD = 30;
-
-	std::unordered_map<uint32_t, std::vector<uint32_t>> m_oneRings;
+	static constexpr float RELIABLE_RATIO = 0.6f;
+	static constexpr float CURVATURE_THRESHOLD = 30.0f;
+	static constexpr int MIN_FIT_POINTS = 12;
+	static constexpr int MAX_RINGS = 3;
 };
