@@ -108,6 +108,12 @@ void Viewport::SetInferenceCachingEnabled(bool enabled)
 	m_pipeline->SetInferenceCachingEnabled(enabled);
 }
 
+int Viewport::GetInferenceModelCount() const { return m_pipeline->GetInferenceModelCount(); }
+const std::string& Viewport::GetInferenceModelName(int index) const { return m_pipeline->GetInferenceModelName(index); }
+int Viewport::GetInferenceModel() const { return m_pipeline->GetInferenceModel(); }
+void Viewport::SetInferenceModel(int index) { m_pipeline->SetInferenceModel(index); }
+double Viewport::GetInferenceModelMs(int index) const { return m_pipeline->GetInferenceModelMs(index); }
+
 float Viewport::GetPrimaryHatchToneThreshold() const
 {
 	return m_pipeline->GetPrimaryHatchToneThreshold();

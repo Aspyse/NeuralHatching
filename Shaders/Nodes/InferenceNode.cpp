@@ -5,43 +5,31 @@
 #include <iomanip>
 #include "Logging.h"
 
-bool InferenceNode::Initialize(ID3D11Device* device, const wchar_t* weightsPath, int width, int height)
+bool InferenceNode::Initialize(ID3D11Device* device, const std::vector<ModelDesc>& models, int width, int height)
 {
 	m_width = width;
 	m_height = height;
-	m_inputBuffer.resize(static_cast<size_t>(4) * width * height);
+	m_inputBuffer.assign(static_cast<size_t>(4) * width * height, Ort::Float16_t(0.0f));
 
 	try
 	{
 		m_env = Ort::Env(ORT_LOGGING_LEVEL_WARNING, "NeuralHatch");
-
-		Ort::SessionOptions sessionOptions;
-
-		// DML doesn't support ORT memory pattern optimizer and wants sequential execution
-		sessionOptions.DisableMemPattern();
-		sessionOptions.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
-
-		// route inference to the GPU
-		Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_DML(sessionOptions, 0)); // 0 = deviceId
-
-		m_session = Ort::Session(m_env, weightsPath, sessionOptions);
-
-		Ort::AllocatorWithDefaultOptions allocator;
-		Ort::AllocatedStringPtr inputNamePtr = m_session.GetInputNameAllocated(0, allocator);
-		Ort::AllocatedStringPtr outputNamePtr = m_session.GetOutputNameAllocated(0, allocator);
-		m_inputName = inputNamePtr.get();
-		m_outputName = outputNamePtr.get();
-
-		// model input is fp16 (see error this fixes: "expected: (tensor(float16))");
-		// check the output too since it's the same fp16 export and may also be fp16
-		Ort::TypeInfo outputTypeInfo = m_session.GetOutputTypeInfo(0);
-		m_outputIsFp16 = (outputTypeInfo.GetTensorTypeAndShapeInfo().GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16);
 	}
-	catch (const Ort::Exception&)
+	catch (const Ort::Exception& e)
 	{
-		Logging::DEBUG_LOG(L"InferenceNode: failed to load ONNX model");
+		Logging::DEBUG_LOG(L"InferenceNode: failed to create ORT env: ", e.what());
 		return false;
 	}
+
+	for (const ModelDesc& desc : models)
+		LoadModel(desc);
+
+	if (m_models.empty())
+	{
+		Logging::DEBUG_LOG(L"InferenceNode: no ONNX model could be loaded");
+		return false;
+	}
+	m_activeModel = 0;
 
 	if (!CreateStagingTexture(device, m_normalStaging[0].GetAddressOf(), width, height))
 		return false;
@@ -57,8 +45,83 @@ bool InferenceNode::Initialize(ID3D11Device* device, const wchar_t* weightsPath,
 	return true;
 }
 
+bool InferenceNode::LoadModel(const ModelDesc& desc)
+{
+	LoadedModel model;
+	model.name = desc.name;
+
+	try
+	{
+		Ort::SessionOptions sessionOptions;
+
+		// DML doesn't support ORT memory pattern optimizer and wants sequential execution
+		sessionOptions.DisableMemPattern();
+		sessionOptions.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+
+		// route inference to the GPU
+		Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_DML(sessionOptions, 0)); // 0 = deviceId
+
+		model.session = Ort::Session(m_env, desc.weightsPath.c_str(), sessionOptions);
+
+		Ort::AllocatorWithDefaultOptions allocator;
+		Ort::AllocatedStringPtr inputNamePtr = model.session.GetInputNameAllocated(0, allocator);
+		Ort::AllocatedStringPtr outputNamePtr = model.session.GetOutputNameAllocated(0, allocator);
+		model.inputName = inputNamePtr.get();
+		model.outputName = outputNamePtr.get();
+
+		// model input is fp16 (see error this fixes: "expected: (tensor(float16))");
+		// check the output too since it's the same fp16 export and may also be fp16
+		Ort::TypeInfo outputTypeInfo = model.session.GetOutputTypeInfo(0);
+		model.outputIsFp16 = (outputTypeInfo.GetTensorTypeAndShapeInfo().GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16);
+
+		// warm up: DML compiles its operators on the first Run, which would otherwise
+		// hitch the first frame after switching to this model
+		Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+		std::array<int64_t, 4> inputShape = { 1, 4, m_height, m_width };
+		Ort::Value inputTensor = Ort::Value::CreateTensor<Ort::Float16_t>(memoryInfo, m_inputBuffer.data(), m_inputBuffer.size(), inputShape.data(), inputShape.size());
+		const char* inputNames[] = { model.inputName.c_str() };
+		const char* outputNames[] = { model.outputName.c_str() };
+		for (int i = 0; i < 2; i++)
+			model.session.Run(Ort::RunOptions{ nullptr }, inputNames, &inputTensor, 1, outputNames, 1);
+	}
+	catch (const Ort::Exception& e)
+	{
+		Logging::DEBUG_LOG(L"InferenceNode: failed to load ONNX model ", desc.weightsPath, L": ", e.what());
+		return false;
+	}
+
+	Logging::DEBUG_LOG(L"InferenceNode: loaded ", desc.weightsPath);
+	m_models.push_back(std::move(model));
+	return true;
+}
+
+bool InferenceNode::SetActiveModel(int index)
+{
+	if (index < 0 || index >= static_cast<int>(m_models.size()))
+		return false;
+	if (index == m_activeModel)
+		return true;
+
+	// The staging double buffer holds model-agnostic G-buffer copies and the output
+	// texture is fully rewritten by the next Run, so switching between frames is safe:
+	// the next Evaluate runs the frame already in flight through the new model.
+	m_activeModel = index;
+	ResetProfile();
+	Logging::DEBUG_LOG(L"InferenceNode: active model -> ", m_models[index].name.c_str());
+	return true;
+}
+
+void InferenceNode::ResetProfile()
+{
+	m_profileFrameCount = 0;
+	m_mapStallMs = m_packMs = m_inferenceMs = m_writebackMs = 0.0;
+}
+
 void InferenceNode::Evaluate(ID3D11DeviceContext* deviceContext, ID3D11ShaderResourceView* normalSRV, ID3D11ShaderResourceView* depthSRV)
 {
+	if (m_models.empty())
+		return;
+
 	const int current = m_frameIndex % STAGING_BUFFER_COUNT;
 	const int previous = (m_frameIndex + 1) % STAGING_BUFFER_COUNT; // copy issued last frame
 
@@ -140,22 +203,27 @@ void InferenceNode::RunInferenceOnStaging(ID3D11DeviceContext* deviceContext, ID
 	bool ranInference = false;
 	bool wroteOutput = false;
 	Clock::time_point tInferEnd{}, tWriteEnd{};
+	LoadedModel& model = m_models[m_activeModel];
 	try
 	{
 		Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 		std::array<int64_t, 4> inputShape = { 1, 4, m_height, m_width };
 		Ort::Value inputTensor = Ort::Value::CreateTensor<Ort::Float16_t>(memoryInfo, m_inputBuffer.data(), m_inputBuffer.size(), inputShape.data(), inputShape.size());
 
-		const char* inputNames[] = { m_inputName.c_str() };
-		const char* outputNames[] = { m_outputName.c_str() };
+		const char* inputNames[] = { model.inputName.c_str() };
+		const char* outputNames[] = { model.outputName.c_str() };
 
-		auto outputTensors = m_session.Run(Ort::RunOptions{ nullptr }, inputNames, &inputTensor, 1, outputNames, 1);
+		auto outputTensors = model.session.Run(Ort::RunOptions{ nullptr }, inputNames, &inputTensor, 1, outputNames, 1);
 		tInferEnd = Clock::now();
 		ranInference = true;
 
+		// smoothed per-model Run time for the UI (first sample seeds the average)
+		const double runMs = msSince(tPackEnd, tInferEnd);
+		model.inferenceMsAvg = model.inferenceMsAvg == 0.0 ? runMs : model.inferenceMsAvg * 0.9 + runMs * 0.1;
+
 		// expected shape [1,3,H,W]; convert back to float here if the model's output is also fp16
 		std::vector<float> predFp32;
-		if (m_outputIsFp16)
+		if (model.outputIsFp16)
 		{
 			const Ort::Float16_t* predFp16 = outputTensors.front().GetTensorData<Ort::Float16_t>();
 			predFp32.resize(static_cast<size_t>(3) * pixelCount);
@@ -210,7 +278,7 @@ void InferenceNode::RunInferenceOnStaging(ID3D11DeviceContext* deviceContext, ID
 	if (m_profileFrameCount >= kProfileWindowFrames)
 	{
 		Logging::DEBUG_LOG(
-			L"InferenceNode profile (avg ms over ", m_profileFrameCount, L" frames): ",
+			L"InferenceNode profile [", model.name.c_str(), L"] (avg ms over ", m_profileFrameCount, L" frames): ",
 			std::fixed, std::setprecision(2),
 			L"mapStall=", m_mapStallMs / m_profileFrameCount,
 			L" pack=", m_packMs / m_profileFrameCount,
@@ -218,8 +286,7 @@ void InferenceNode::RunInferenceOnStaging(ID3D11DeviceContext* deviceContext, ID
 			L" writeback=", m_writebackMs / m_profileFrameCount,
 			L" total=", (m_mapStallMs + m_packMs + m_inferenceMs + m_writebackMs) / m_profileFrameCount);
 
-		m_profileFrameCount = 0;
-		m_mapStallMs = m_packMs = m_inferenceMs = m_writebackMs = 0.0;
+		ResetProfile();
 	}
 }
 

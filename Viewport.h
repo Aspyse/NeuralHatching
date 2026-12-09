@@ -110,6 +110,11 @@ public:
 	void SetShadowMappingEnabled(bool enabled);
 	bool IsInferenceCachingEnabled() const;
 	void SetInferenceCachingEnabled(bool enabled);
+	int GetInferenceModelCount() const;
+	const std::string& GetInferenceModelName(int index) const;
+	int GetInferenceModel() const;
+	void SetInferenceModel(int index);
+	double GetInferenceModelMs(int index) const;
 	float GetPrimaryHatchToneThreshold() const;
 	void SetPrimaryHatchToneThreshold(float threshold);
 	float GetPerpendicularHatchToneThreshold() const;

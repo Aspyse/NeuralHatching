@@ -71,7 +71,11 @@ void Pipeline::Initialize(ID3D11Device* device, ID3D11RenderTargetView* outRTV, 
 	m_edgeNode->Initialize(device, L"Shaders/fullscreen.hlsl", L"Shaders/geometry_edges.hlsl", "BaseVertexShader", "PostprocessShader");
 
 	m_inferenceNode = std::make_unique<InferenceNode>();
-	m_inferenceNode->Initialize(device, L"Weights/neural_hatch_v3_fp16.onnx", textureWidth, textureHeight);
+	// v3 stays first so the shipped model is the default; v4 can be picked at runtime
+	m_inferenceNode->Initialize(device, {
+		{ "v3 (shipped)", L"Weights/neural_hatch_v3_fp16.onnx" },
+		{ "v4", L"Weights/neural_hatch_v4_fp16.onnx" },
+	}, textureWidth, textureHeight);
 
 	m_hatchLineNode = std::make_unique<Node>();
 	m_hatchLineNode->Initialize(device, L"Shaders/hatch_lines.hlsl", L"Shaders/hatch_lines.hlsl", "HatchLineVertexShader", "HatchLinePixelShader");
@@ -200,6 +204,20 @@ void Pipeline::SetInferenceCachingEnabled(bool enabled)
 	m_inferenceCachingEnabled = enabled;
 	m_inferenceCacheValid = false;
 	m_inferenceCacheNeedsFollowUp = false;
+}
+
+int Pipeline::GetInferenceModelCount() const { return m_inferenceNode->GetModelCount(); }
+const std::string& Pipeline::GetInferenceModelName(int index) const { return m_inferenceNode->GetModelName(index); }
+int Pipeline::GetInferenceModel() const { return m_inferenceNode->GetActiveModel(); }
+double Pipeline::GetInferenceModelMs(int index) const { return m_inferenceNode->GetInferenceMs(index); }
+
+void Pipeline::SetInferenceModel(int index)
+{
+	if (index == m_inferenceNode->GetActiveModel() || !m_inferenceNode->SetActiveModel(index))
+		return;
+
+	// refresh the cached curvature (and the hatching traced from it) with the new model
+	m_inferenceCacheValid = false;
 }
 
 void Pipeline::SceneUpdate(ID3D11DeviceContext* deviceContext, glm::mat4x4 worldMatrix, glm::mat4x4 viewMatrix, glm::mat4x4 projectionMatrix)

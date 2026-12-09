@@ -1,6 +1,7 @@
 #include "UI.h"
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <filesystem>
 #include <shobjidl.h>
 #include <wrl/client.h>
@@ -238,6 +239,21 @@ bool UI::Frame()
 			bool inferenceCachingEnabled = m_viewport->IsInferenceCachingEnabled();
 			if (ImGui::MenuItem("Cache Inference", nullptr, inferenceCachingEnabled))
 				m_viewport->SetInferenceCachingEnabled(!inferenceCachingEnabled);
+
+			if (ImGui::BeginMenu("Inference Model"))
+			{
+				const int activeModel = m_viewport->GetInferenceModel();
+				for (int i = 0; i < m_viewport->GetInferenceModelCount(); i++)
+				{
+					const double ms = m_viewport->GetInferenceModelMs(i);
+					char shortcut[32] = "";
+					if (ms > 0.0)
+						std::snprintf(shortcut, sizeof(shortcut), "%.2f ms", ms);
+					if (ImGui::MenuItem(m_viewport->GetInferenceModelName(i).c_str(), shortcut, i == activeModel))
+						m_viewport->SetInferenceModel(i);
+				}
+				ImGui::EndMenu();
+			}
 
 			ImGui::Separator();
 
