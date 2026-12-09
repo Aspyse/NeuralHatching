@@ -204,7 +204,9 @@ bool Model::LoadOBJ(const char* filename)
 	if (!file)
 		return false;
 	std::istringstream filtered(StripUnsupportedObjLines(file));
-	auto materials = rapidobj::MaterialLibrary::SearchPath(std::filesystem::path(filename).parent_path(), rapidobj::Load::Optional);
+	// rapidobj refuses a relative search path ("Material file path is relative"), and
+	// names picked in the UI resolve to Models/<name>, so make the folder absolute
+	auto materials = rapidobj::MaterialLibrary::SearchPath(std::filesystem::absolute(std::filesystem::path(filename)).parent_path(), rapidobj::Load::Optional);
 	rapidobj::Result result = rapidobj::ParseStream(filtered, materials);
 
 	if (result.error) {

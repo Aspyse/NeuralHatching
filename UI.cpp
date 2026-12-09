@@ -75,7 +75,9 @@ namespace
 					PWSTR path = nullptr;
 					if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
 					{
-						result = std::filesystem::path(path).filename().string();
+						// full path: Model::Load uses absolute paths as is, a bare
+						// filename would be looked up under Models/ only
+						result = std::filesystem::path(path).string();
 						CoTaskMemFree(path);
 					}
 				}
@@ -101,6 +103,7 @@ namespace
 		ShadingMode::Crossfield,
 		ShadingMode::Crossfield2,
 		ShadingMode::Reliability,
+		ShadingMode::CurvatureConfidence,
 		ShadingMode::Curvature,
 		ShadingMode::CrossHatch,
 		ShadingMode::CrossHatch2,

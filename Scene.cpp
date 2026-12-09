@@ -3,12 +3,15 @@
 Scene::Scene() {}
 Scene::~Scene() {}
 
-void Scene::LoadModel(ID3D11Device* device, ID3D11DeviceContext* deviceContext, const char* filename)
+bool Scene::LoadModel(ID3D11Device* device, ID3D11DeviceContext* deviceContext, const char* filename)
 {
 	Model model;
 	model.Initialize(m_nextUID);
-	model.Load(device, deviceContext, filename);
+	// a failed load used to be added anyway as an empty, invisible model
+	if (!model.Load(device, deviceContext, filename))
+		return false;
 	m_models[m_nextUID++] = std::make_unique<Model>(std::move(model));
+	return true;
 }
 
 void Scene::DeleteModel(uint64_t uid)

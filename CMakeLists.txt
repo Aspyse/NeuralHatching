@@ -143,6 +143,7 @@ file(GLOB_RECURSE ALL_RESOURCES CONFIGURE_DEPENDS
 	"${CMAKE_SOURCE_DIR}/Models/*.ply"
 	"${CMAKE_SOURCE_DIR}/Models/*.glb"
 	"${CMAKE_SOURCE_DIR}/Models/*.obj"
+	"${CMAKE_SOURCE_DIR}/TestModels/*.obj"
 	"${CMAKE_SOURCE_DIR}/Weights/*.onnx")
 
 set(RESOURCE_OUTPUTS "")

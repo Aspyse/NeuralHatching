@@ -139,7 +139,10 @@ void Editor::RunAutocaptureJob()
 			continue;
 		}
 
-		m_scene->LoadModel(m_viewport->GetDevice(), m_viewport->GetContext(), absolutePath.string().c_str());
+		if (!m_scene->LoadModel(m_viewport->GetDevice(), m_viewport->GetContext(), absolutePath.string().c_str())) {
+			Logging::DEBUG_LOG(L"FAILED TO LOAD MODEL ", absolutePath.wstring());
+			continue;
+		}
 		Synthesize(m_autocaptureJob->outputDir.wstring());
 
 		MSG msg;

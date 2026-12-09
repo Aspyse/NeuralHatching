@@ -783,6 +783,8 @@ ID3D11ShaderResourceView* Pipeline::GetSRVForShadingMode(int shadingMode)
 		return m_flatToneCompositeSRV.Get();
 	case 24:
 		return m_toneMaskSRV.Get();
+	case 25: // quadric fit confidence gap / (gap + half gap), the weight on the training alignment loss
+		return m_confidenceSRV.Get();
 	default:
 		return nullptr;
 	}

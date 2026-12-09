@@ -29,7 +29,7 @@ public:
 private:
 	ImGuiIO* m_io = nullptr;
 
-	char m_modelFile[256] = "";
+	char m_modelFile[MAX_PATH * 2] = "";
 	Viewport* m_viewport = nullptr;
 	//Model* m_model = nullptr;
 	Scene* m_scene = nullptr;

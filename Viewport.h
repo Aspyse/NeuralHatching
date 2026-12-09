@@ -11,7 +11,7 @@
 
 using Microsoft::WRL::ComPtr;
 
-const int N_SHADING_MODES = 25;
+const int N_SHADING_MODES = 26;
 inline const char* SHADING_MODE_NAMES[N_SHADING_MODES] = {
 	"Matcap",
 	"Normals",
@@ -37,7 +37,8 @@ inline const char* SHADING_MODE_NAMES[N_SHADING_MODES] = {
 	"Albedo + Edges + Hatch (Neural)",
 	"Cross-Hatch (Neural Perpendicular)",
 	"Albedo + Edges + Mixed Hatches",
-	"Neural Hatch Tone Mask"
+	"Neural Hatch Tone Mask",
+	"Curvature Confidence"
 };
 enum class ShadingMode : int
 {
@@ -65,7 +66,8 @@ enum class ShadingMode : int
 	FlatCompositeCurvature = 21,
 	CurvaturePerpendicularHatch = 22,
 	FlatCompositePerpendicular = 23,
-	NeuralHatchToneMask = 24
+	NeuralHatchToneMask = 24,
+	CurvatureConfidence = 25
 };
 enum class LayoutMode : int
 {
