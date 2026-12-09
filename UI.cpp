@@ -102,8 +102,8 @@ namespace
 		ShadingMode::Depth,
 		ShadingMode::Crossfield,
 		ShadingMode::Crossfield2,
-		ShadingMode::Reliability,
 		ShadingMode::CurvatureConfidence,
+		ShadingMode::Reliability,
 		ShadingMode::Curvature,
 		ShadingMode::CrossHatch,
 		ShadingMode::CrossHatch2,
@@ -150,6 +150,7 @@ bool UI::Frame()
 			{
 				ShadingMode mode = VIEWPORT_MODES[i];
 				if (mode == ShadingMode::Reliability ||
+					mode == ShadingMode::CurvatureConfidence ||
 					mode == ShadingMode::CrossHatch ||
 					mode == ShadingMode::CrossHatch2 ||
 					mode == ShadingMode::CurvatureHatch ||
